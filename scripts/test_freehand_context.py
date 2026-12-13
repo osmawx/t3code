@@ -1,9 +1,12 @@
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from freehand import acp
+from freehand import acp, control, session
 from freehand_context import ContextConversation
 
 
@@ -54,6 +57,39 @@ class ContextTests(unittest.TestCase):
         self.conv.active = True
         with self.assertRaises(acp.RpcError):
             self.conv.prompt(2, [{'type': 'text', 'text': '/compact'}], Mock())
+
+
+class SessionTest(unittest.TestCase):
+    def test_reload_compacted_history(self):
+        # Exercise Freehand's actual transcript, locking and summary logic offline.
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {'FREEHAND_HOME': home}):
+            cwd = Path(home).resolve()
+            folder = session.create(cwd, interactive=True, overrides={'context_window': 272000})
+            updates = []
+
+            def connect():
+                ctl = control.Controller(folder, cwd)
+                return ContextConversation(ctl, Mock(), lambda m: updates.append(m['params']['update']))
+
+            conv = connect()
+            agent = conv.ctl.agent
+            agent.items = [agent.provider.user([{'type': 'input_text', 'text': f'{i} ' + 'notes ' * 20000}])
+                           for i in range(3)]
+            agent.meta['last_context_tokens'] = 110000
+            agent.save_transcript()
+            agent.save_meta()
+            response = {'status': 'completed', 'output': [{'type': 'message', 'role': 'assistant',
+                        'content': [{'type': 'output_text', 'text': 'Earlier checkpoint.'}]}],
+                        'usage': {'input_tokens': 500, 'output_tokens': 10}}
+            with patch.object(agent, 'call_model', return_value=response):
+                conv.prompt(1, [{'type': 'text', 'text': '/compact'}], Mock())
+                conv.finished.join(5)
+            conv.close()
+            self.assertEqual(len(agent.items), 2)
+            after = updates[-1]['used']
+            self.assertLess(after, 110000)
+            connect().close()
+            self.assertEqual(updates[-1]['used'], after)
 
 
 if __name__ == '__main__':
