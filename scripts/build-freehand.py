@@ -262,7 +262,11 @@ def build(original, destination, init_signing=False):
         shutil.copyfile(Path(__file__).with_name('freehand_context.py'), archive.parent / 'freehand_context.py')
         plist = contents / 'Info.plist'
         info = plistlib.loads(plist.read_bytes())
-        info.update(CFBundleName=APP_NAME, CFBundleDisplayName=APP_NAME, CFBundleIdentifier=BUNDLE_ID)
+        # Electron resolves its signed helper executables by the original CFBundleName.
+        info.update(CFBundleDisplayName=APP_NAME, CFBundleIdentifier=BUNDLE_ID)
+        helper = info['CFBundleName'] + ' Helper'
+        if not (contents / 'Frameworks' / (helper + '.app') / 'Contents/MacOS' / helper).is_file():
+            raise FileNotFoundError(f'Missing Electron helper: {helper}')
         info['ElectronAsarIntegrity']['Resources/app.asar']['hash'] = integrity
         plist.write_bytes(plistlib.dumps(info))
         # The vendor identity is unavailable. Preserve nested code signatures and only
