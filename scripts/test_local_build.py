@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import plistlib
 import struct
@@ -13,6 +14,16 @@ spec.loader.exec_module(builder)
 
 
 class LocalTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('T3_LOCAL_APP'), 'requires an assembled macOS app')
+    def test_electron_helpers(self):
+        contents = Path(os.environ['T3_LOCAL_APP']) / 'Contents'
+        info = plistlib.loads((contents / 'Info.plist').read_bytes())
+        self.assertEqual(info['CFBundleDisplayName'], 'T3 Code Local')
+        for suffix in ('', ' (GPU)', ' (Renderer)', ' (Plugin)'):
+            name = info['CFBundleName'] + ' Helper' + suffix
+            binary = contents / 'Frameworks' / (name + '.app') / 'Contents/MacOS' / name
+            self.assertTrue(os.access(binary, os.X_OK), f'Missing Electron helper: {name}')
+
     def test_replace_only_local_app(self):
         with tempfile.TemporaryDirectory() as root:
             app = Path(root) / 'T3 Code Local.app'
