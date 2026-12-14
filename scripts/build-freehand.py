@@ -250,6 +250,20 @@ def install(app, destination):
         raise OSError(code, os.strerror(code), destination)
 
 
+def build_icon(resources, info, staging):
+    # Let macOS choose the icon appearance, including when the app is not running.
+    source = Path(__file__).resolve().parents[1] / 'assets/T3Local.icon'
+    partial = staging / 'icon.plist'
+    if (resources / 'Assets.car').exists():
+        raise ValueError('Refusing to overwrite an existing asset catalog')
+    subprocess.run(['xcrun', 'actool', str(source), '--compile', str(resources),
+                    '--platform', 'macosx', '--minimum-deployment-target', info['LSMinimumSystemVersion'],
+                    '--app-icon', source.stem, '--output-partial-info-plist', str(partial),
+                    '--output-format', 'human-readable-text', '--warnings'], check=True)
+    icon = plistlib.loads(partial.read_bytes())
+    info.update(CFBundleIconName=icon['CFBundleIconName'], CFBundleIconFile=icon['CFBundleIconFile'])
+
+
 def build(original, destination, init_signing=False):
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.resolve() == original.resolve() or destination.suffix != '.app':
@@ -270,6 +284,7 @@ def build(original, destination, init_signing=False):
         helper = info['CFBundleName'] + ' Helper'
         if not (contents / 'Frameworks' / (helper + '.app') / 'Contents/MacOS' / helper).is_file():
             raise FileNotFoundError(f'Missing Electron helper: {helper}')
+        build_icon(archive.parent, info, Path(staging))
         info['ElectronAsarIntegrity']['Resources/app.asar']['hash'] = integrity
         plist.write_bytes(plistlib.dumps(info))
         # The vendor identity is unavailable. Preserve nested code signatures and only
