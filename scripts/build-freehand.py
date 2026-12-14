@@ -297,6 +297,8 @@ def build(original, destination, init_signing=False):
         subprocess.run(['codesign', '--force', '--sign', signing_identity(init_signing), '--timestamp=none',
                         '--entitlements', str(entitlements), str(app)], check=True)
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
+        # ditto preserves the vendor bundle date, which can leave the old Dock icon cached.
+        os.utime(app, None)
         install(app, destination)
 
 

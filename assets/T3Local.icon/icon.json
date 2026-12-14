@@ -4,12 +4,6 @@
       "value": {
         "automatic-gradient": "extended-srgb:0.94000,0.95500,0.97500,1.00000"
       }
-    },
-    {
-      "appearance": "dark",
-      "value": {
-        "solid": "extended-srgb:0.02000,0.02200,0.03000,1.00000"
-      }
     }
   ],
   "groups": [
