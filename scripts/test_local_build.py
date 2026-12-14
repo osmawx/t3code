@@ -15,6 +15,18 @@ spec.loader.exec_module(builder)
 
 class LocalTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('T3_LOCAL_APP'), 'requires an assembled macOS app')
+    def test_native_icon_appearances(self):
+        contents = Path(os.environ['T3_LOCAL_APP']) / 'Contents'
+        info = plistlib.loads((contents / 'Info.plist').read_bytes())
+        self.assertEqual(info.get('CFBundleIconName'), 'T3Local')
+        resources = contents / 'Resources'
+        self.assertTrue((resources / info['CFBundleIconFile']).with_suffix('.icns').is_file())
+        assets = json.loads(subprocess.check_output(['assetutil', '--info', resources / 'Assets.car']))
+        modes = {a.get('Appearance') for a in assets
+                 if a.get('AssetType') == 'IconImageStack' and a.get('Name') == info['CFBundleIconName']}
+        self.assertTrue({'NSAppearanceNameAqua', 'NSAppearanceNameDarkAqua', 'ISAppearanceTintable'} <= modes)
+
+    @unittest.skipUnless(os.environ.get('T3_LOCAL_APP'), 'requires an assembled macOS app')
     def test_electron_helpers(self):
         contents = Path(os.environ['T3_LOCAL_APP']) / 'Contents'
         info = plistlib.loads((contents / 'Info.plist').read_bytes())
