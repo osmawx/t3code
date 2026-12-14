@@ -5,13 +5,32 @@ import threading
 import uuid
 
 from freehand import acp
-from freehand.runtime import compaction
+from freehand.runtime import compaction, providers
 from freehand.runtime.agent import Cancelled, SessionBusy
+
+
+class NessyChat(providers.Chat):
+    def body(self, agent):
+        body = super().body(agent)
+        # Filter the outgoing body, not the shared model profile or saved session.
+        if (agent.cfg.get('connection_id') == 'nessy' and
+                agent.cfg['model'].startswith('openrouter/openai/gpt-')):
+            body.pop('enable_thinking', None)
+        return body
+
+
+def nessy_error(summary):
+    # Never echo gateway responses: they can contain sensitive request details.
+    if 'HTTP 429' in summary and 'tpm limit exceeded' in summary.lower():
+        return 'Nessy: превышен лимит токенов в минуту (TPM). Повторите запрос позже.'
+    if 'HTTP 400' in summary and "Unknown parameter: 'enable_thinking'" in summary:
+        return 'Nessy: выбранная модель не поддерживает параметр enable_thinking.'
 
 
 class ContextConversation(acp.Conversation):
     def __init__(self, *args):
         super().__init__(*args)
+        self.error_hint = None
         self.last_usage = None
         self.update(sessionUpdate='available_commands_update', availableCommands=[
             {'name': 'compact', 'description': 'Summarize earlier messages to free context'}])
@@ -30,6 +49,8 @@ class ContextConversation(acp.Conversation):
             self.last_usage = (used, size)
 
     def event(self, event):
+        if self.active and event['type'] == 'turn_end' and self.ctl.agent.cfg.get('connection_id') == 'nessy':
+            self.error_hint = nessy_error(event.get('summary') or '') if event['status'] == 'error' else None
         super().event(event)
         if self.active and event['type'] in ('tool_start', 'turn_end', 'compaction', 'model_call'):
             self.usage()
@@ -37,7 +58,12 @@ class ContextConversation(acp.Conversation):
     def prompt(self, rid, blocks, finish):
         if not (isinstance(blocks, list) and len(blocks) == 1 and isinstance(blocks[0], dict)
                 and blocks[0].get('type') == 'text' and str(blocks[0].get('text')).strip() == '/compact'):
-            return super().prompt(rid, blocks, finish)
+            def complete(request_id, reply):
+                if self.error_hint and 'error' in reply:
+                    reply['error']['message'] = self.error_hint
+                self.error_hint = None
+                finish(request_id, reply)
+            return super().prompt(rid, blocks, complete)
         with self.lock:
             if self.active or self.ctl.busy:
                 raise acp.RpcError(-32000, 'Session busy')
@@ -85,4 +111,6 @@ class ContextConversation(acp.Conversation):
 if __name__ == '__main__':
     acp.Conversation = ContextConversation
     sys.argv.pop(0)
+    if sys.argv[0].endswith('/freehand-nessy'):
+        providers.PROVIDERS[providers.CHAT] = NessyChat
     runpy.run_path(sys.argv[0], run_name='__main__')
