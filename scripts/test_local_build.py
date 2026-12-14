@@ -24,6 +24,31 @@ class LocalTest(unittest.TestCase):
             binary = contents / 'Frameworks' / (name + '.app') / 'Contents/MacOS' / name
             self.assertTrue(os.access(binary, os.X_OK), f'Missing Electron helper: {name}')
 
+    @unittest.skipUnless(os.environ.get('T3_LOCAL_APP'), 'requires an assembled macOS app')
+    def test_nessy_catalog_revision_keeps_context_bridge(self):
+        archive = Path(os.environ['T3_LOCAL_APP']) / 'Contents/Resources/app.asar'
+        with archive.open('rb') as src:
+            _, size, _, length = struct.unpack('<4I', src.read(16))
+            entry = json.loads(src.read(length))
+            for name in 'apps/server/dist/runtimeLayer-C_f5DgFI.mjs'.split('/'):
+                entry = entry['files'][name]
+            src.seek(8 + size + int(entry['offset']))
+            runtime = src.read(entry['size']).decode()
+        launch = runtime[runtime.index('function freehandContextLaunch('):]
+        subprocess.run(['node', '--input-type=module', '-e', launch + r'''
+import assert from 'node:assert/strict';
+const readFreehandLauncher = () => '#!/env/bin/python\nacp.run()';
+const freehandFilePath = () => '/bridge.py';
+const path = '/bin/freehand-nessy';
+const revision = ['--catalog-revision', '012345abcdef'];
+assert.deepEqual(freehandContextLaunch(path, revision), {
+  command: '/env/bin/python', args: ['-I', '/bridge.py', path, ...revision]
+});
+assert.equal(freehandContextLaunch(path, ['--other']), undefined);
+assert.equal(freehandContextLaunch('/bin/freehand-acp', revision), undefined);
+assert.deepEqual(freehandContextLaunch(path, []).args, ['-I', '/bridge.py', path]);
+'''], check=True)
+
     def test_replace_only_local_app(self):
         with tempfile.TemporaryDirectory() as root:
             app = Path(root) / 'T3 Code Local.app'
