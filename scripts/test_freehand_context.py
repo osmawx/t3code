@@ -19,6 +19,38 @@ class ContextTests(unittest.TestCase):
         self.updates = []
         self.conv = ContextConversation(self.ctl, Mock(), lambda msg: self.updates.append(msg['params']['update']))
 
+    def test_nessy_gpt_excludes_thinking_toggle_only(self):
+        from freehand_context import NessyChat
+        extra = {'enable_thinking': True, 'temperature': 0.4}
+        cfg = {'api_base': 'https://proxy.example/v1', 'connection_id': 'nessy',
+               'model': 'openrouter/openai/gpt-5.4', 'reasoning_effort': 'medium', 'request_extra': extra}
+        agent = SimpleNamespace(cfg=cfg, prompt='test', items=[], tools=[])
+        chat = NessyChat()
+        body = chat.body(agent)
+        self.assertNotIn('enable_thinking', body)
+        self.assertEqual(body['reasoning_effort'], 'medium')
+        self.assertEqual(body['temperature'], 0.4)
+        self.assertTrue(extra['enable_thinking'])
+        cfg['connection_id'] = 'another'
+        self.assertTrue(chat.body(agent)['enable_thinking'])
+        cfg.update(connection_id='nessy', model='tgpt/qwen35-397b-a17b-fp8-vl')
+        self.assertTrue(chat.body(agent)['enable_thinking'])
+
+    def test_nessy_failure_hints_do_not_leak_or_persist(self):
+        self.agent.cfg['connection_id'] = 'nessy'
+        self.ctl.worker = Mock()
+        for summary, expected in [('HTTP 400: Unknown parameter: \'enable_thinking\'. private', 'enable_thinking'),
+                                  ('HTTP 429: quota tpm limit exceeded private', 'TPM'),
+                                  ('private failure', 'The Freehand turn failed')]:
+            self.ctl.send = lambda *_: self.conv.event({'type': 'turn_end', 'status': 'error', 'summary': summary})
+            finish = Mock()
+            with patch.object(session, 'credentials_problem', return_value=None):
+                self.conv.prompt(1, [{'type': 'text', 'text': 'test'}], finish)
+                self.conv.finished.join(2)
+            message = finish.call_args.args[1]['error']['message']
+            self.assertIn(expected, message)
+            self.assertNotIn('private', message)
+
     def test_usage(self):
         self.assertEqual(self.updates[0]['availableCommands'][0]['name'], 'compact')
         self.agent.meta['last_context_tokens'] = 55000
