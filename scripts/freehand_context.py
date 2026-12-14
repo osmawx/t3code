@@ -9,13 +9,29 @@ from freehand.runtime import compaction, providers
 from freehand.runtime.agent import Cancelled, SessionBusy
 
 
+# LLM Proxy uses chat_template_kwargs for these TGPT routes, not other Qwen hosts.
+TGPT_THINKING_MODELS = {
+    'tgpt/qwen3-235b-a22b', 'tgpt/qwen35-397b-a17b-fp8',
+    'tgpt/qwen35-397b-a17b-fp8-vl', 'tgpt/qwen36-35b-a3b-fp8',
+}
+
+
 class NessyChat(providers.Chat):
     def body(self, agent):
         body = super().body(agent)
-        # Filter the outgoing body, not the shared model profile or saved session.
-        if (agent.cfg.get('connection_id') == 'nessy' and
-                agent.cfg['model'].startswith('openrouter/openai/gpt-')):
-            body.pop('enable_thinking', None)
+        if agent.cfg.get('connection_id') != 'nessy':
+            return body
+
+        # request_extra is shared with the saved profile; only edit an outgoing copy.
+        toggle = body.pop('enable_thinking', None)
+        template = dict(body.pop('chat_template_kwargs', None) or {})
+        toggle = template.pop('enable_thinking', toggle)
+        if body['model'] in TGPT_THINKING_MODELS:
+            effort = agent.cfg.get('reasoning_effort')
+            if effort or toggle is not None:
+                template['enable_thinking'] = effort not in ('none', 'off') and toggle is not False
+        if template:
+            body['chat_template_kwargs'] = template
         return body
 
 
