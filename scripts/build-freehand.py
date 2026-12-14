@@ -115,12 +115,15 @@ let s=i.parse(o).root;return{distribution:`local`,spawn:{command:''')
 import {readFileSync as readFreehandLauncher} from 'node:fs';
 import {fileURLToPath as freehandFilePath} from 'node:url';
 function freehandContextLaunch(path, args) {
-  if (!/\/freehand-(?:acp(?:-v2)?|nessy)$/.test(path) || args.length) return;
+  if (!/\/freehand-(?:acp(?:-v2)?|nessy)$/.test(path)) return;
+  const nessyRevision = path.endsWith('/freehand-nessy') && args.length === 2 &&
+    args[0] === '--catalog-revision' && /^[a-f0-9]+$/i.test(args[1]);
+  if (args.length && !nessyRevision) return;
   const launcher = readFreehandLauncher(path, 'utf8');
   const python = /^#!(\/[^\r\n]+\/python[\d.]*)\r?\n/.exec(launcher)?.[1];
   if (!python || !launcher.includes('acp.run(')) return;
   const script = freehandFilePath(new URL('../../../../freehand_context.py', import.meta.url));
-  return {command:python,args:['-I',script,path]};
+  return {command:python,args:['-I',script,path,...args]};
 }
 '''
     name = 'main.cjs'
