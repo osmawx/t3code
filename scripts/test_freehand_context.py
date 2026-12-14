@@ -33,8 +33,34 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(extra['enable_thinking'])
         cfg['connection_id'] = 'another'
         self.assertTrue(chat.body(agent)['enable_thinking'])
-        cfg.update(connection_id='nessy', model='tgpt/qwen35-397b-a17b-fp8-vl')
-        self.assertTrue(chat.body(agent)['enable_thinking'])
+
+    def test_nessy_thinking_follows_route_and_effort(self):
+        from freehand_context import NessyChat
+        extra = {'enable_thinking': True, 'chat_template_kwargs': {'preserve_thinking': True}}
+        cfg = {'api_base': 'https://proxy.example/v1', 'connection_id': 'nessy',
+               'reasoning_effort': 'medium', 'request_extra': extra}
+        agent = SimpleNamespace(cfg=cfg, prompt='test', items=[], tools=[])
+        chat = NessyChat()
+        for model in ('tgpt/qwen35-397b-a17b-fp8-vl', 'tgpt/qwen35-397b-a17b-fp8',
+                      'tgpt/qwen36-35b-a3b-fp8'):
+            cfg.update(model=model, reasoning_effort='high')
+            body = chat.body(agent)
+            self.assertNotIn('enable_thinking', body)
+            self.assertEqual(body['chat_template_kwargs'], {'preserve_thinking': True, 'enable_thinking': True})
+            cfg['reasoning_effort'] = 'none'
+            self.assertFalse(chat.body(agent)['chat_template_kwargs']['enable_thinking'])
+        self.assertEqual(extra['chat_template_kwargs'], {'preserve_thinking': True})
+        cfg.update(reasoning_effort='medium', request_extra={})
+        self.assertTrue(chat.body(agent)['chat_template_kwargs']['enable_thinking'])
+        cfg['request_extra'] = {'enable_thinking': False}
+        self.assertFalse(chat.body(agent)['chat_template_kwargs']['enable_thinking'])
+        cfg['request_extra'] = {'enable_thinking': True, 'chat_template_kwargs': {'enable_thinking': True}}
+        for model in ('openrouter/qwen/qwen3.5-flash-02-23', 'openrouter/google/gemini-3-flash-preview',
+                      'anthropic/claude-sonnet-5-5', 'xai/grok-4.20-reasoning', 'tgpt/unknown'):
+            cfg['model'] = model
+            body = chat.body(agent)
+            self.assertNotIn('enable_thinking', body)
+            self.assertNotIn('chat_template_kwargs', body)
 
     def test_nessy_failure_hints_do_not_leak_or_persist(self):
         self.agent.cfg['connection_id'] = 'nessy'
