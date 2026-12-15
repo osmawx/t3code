@@ -36,5 +36,5 @@ test('checks only the fixed GitHub feed and handles a missing release', async ()
 });
 
 test('appRoot resolves the .app bundle from the binary path', () => {
-  assert.match(appRoot(), /\.app$/);
+  assert.match(appRoot('/Applications/T3 Code Local.app/Contents/MacOS/T3 Code Local'), /\/T3 Code Local\.app$/);
 });

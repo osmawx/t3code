@@ -59,8 +59,8 @@ function downloadTo(url, destination, onProgress) {
   });
 }
 
-function appRoot() {
-  return resolve(dirname(process.execPath), '..', '..');
+function appRoot(execPath = process.execPath) {
+  return resolve(dirname(execPath), '..', '..');
 }
 
 function run(command, args, options = {}) {
