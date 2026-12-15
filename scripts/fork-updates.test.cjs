@@ -4,8 +4,8 @@ const { availableRelease, checkRelease, appRoot } = require('./fork-updates.cjs'
 
 const release = (tag_name, version, fields = {}) => ({
   tag_name, draft: false, prerelease: false,
-  assets: [{ name: `T3-Code-Local-${version}-arm64.zip`, state: 'uploaded',
-    browser_download_url: `https://example.test/${version}.zip` }],
+  assets: [{ name: `T3-Code-Local-${version}-arm64.dmg`, state: 'uploaded',
+    browser_download_url: `https://example.test/${version}.dmg` }],
   html_url: 'https://example.test/ignore-me', ...fields,
 });
 
@@ -13,11 +13,11 @@ test('offers a newer stable Apple Silicon release from the fork', () => {
   assert.deepEqual(availableRelease(release('v1.10.0', '1.10.0'), '1.9.9'), {
     version: '1.10.0',
     url: 'https://github.com/osmawx/t3code/releases/tag/v1.10.0',
-    download: 'https://example.test/1.10.0.zip',
+    download: 'https://example.test/1.10.0.dmg',
   });
 });
 
-test('ignores drafts, pre-releases, missing ZIPs, noncanonical versions and downgrades', () => {
+test('ignores drafts, pre-releases, missing DMGs, noncanonical versions and downgrades', () => {
   for (const candidate of [release('v1.0.0', '1.0.0'), release('v0.9.0', '0.9.0'),
     release('v1.2.0-beta.1', '1.2.0-beta.1'), release('v1.02.0', '1.02.0'),
     release('v1.2.0', '1.2.0', { draft: true }), release('v1.2.0', '1.2.0', { prerelease: true }),

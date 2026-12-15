@@ -66,11 +66,16 @@ jobs:
             --output "$app" --adhoc --release-version "$VERSION"
           T3_LOCAL_APP="$app" python3 -B -m unittest discover -s scripts -p test_local_build.py
           node --test scripts/*.test.mjs scripts/*.test.cjs
-          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.zip"
+          stage="$RUNNER_TEMP/dmg"
+          mkdir -p "$stage"
+          ditto "$app" "$stage/T3 Code Local.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "T3 Code Local" -srcfolder "$stage" -ov -format UDZO \
+            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg"
       - name: Publish stable release
         run: |
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "T3 Code Local $VERSION" --notes 'macOS Apple Silicon; ad hoc signed, not notarized. The app downloads and installs new releases automatically.'
+            --title "T3 Code Local $VERSION" --notes 'macOS Apple Silicon disk image; ad hoc signed, not notarized. The app downloads and installs new releases automatically.'
           gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
-            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.zip"
+            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg"
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
