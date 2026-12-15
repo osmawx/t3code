@@ -16,7 +16,7 @@ concurrency:
 jobs:
   release:
     if: github.repository == 'osmawx/t3code' && github.ref == 'refs/heads/local'
-    runs-on: macos-26
+    runs-on: macos-15-arm64
     timeout-minutes: 50
     defaults:
       run:
@@ -70,7 +70,7 @@ jobs:
       - name: Publish stable release
         run: |
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "T3 Code Local $VERSION" --notes 'macOS Apple Silicon; ad hoc signed, not notarized. New releases are announced in the app and installed manually.'
+            --title "T3 Code Local $VERSION" --notes 'macOS Apple Silicon; ad hoc signed, not notarized. The app downloads and installs new releases automatically.'
           gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
             "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.zip"
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest

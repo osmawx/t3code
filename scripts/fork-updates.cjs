@@ -1,5 +1,10 @@
-const { readFile, writeFile } = require('node:fs/promises');
-const { join } = require('node:path');
+const { createWriteStream, createReadStream } = require('node:fs');
+const { mkdtemp, rm, rename, access, chmod, writeFile, readFile } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join, dirname, basename, resolve } = require('node:path');
+const { spawn } = require('node:child_process');
+const https = require('node:https');
+const { once } = require('node:events');
 
 const repo = 'osmawx/t3code';
 const stable = /^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$/;
@@ -9,35 +14,134 @@ function availableRelease(release, current) {
   if (!stable.test(version) || !stable.test(current) || release.draft !== false || release.prerelease !== false) return;
   const previous = current.split('.').map(Number);
   const difference = version.split('.').map((part, i) => Number(part) - previous[i]).find(Boolean);
-  if (!(difference > 0) || !Array.isArray(release.assets) || !release.assets.some((asset) =>
-    asset?.state === 'uploaded' && asset.name === `T3-Code-Local-${version}-arm64.zip`)) return;
-  return { version, url: `https://github.com/${repo}/releases/tag/v${version}` };
+  if (!(difference > 0) || !Array.isArray(release.assets)) return;
+  const asset = release.assets.find((a) => a?.state === 'uploaded' && a.name === `T3-Code-Local-${version}-arm64.zip`);
+  if (!asset) return;
+  return { version, url: `https://github.com/${repo}/releases/tag/v${version}`, download: asset.browser_download_url };
 }
 
 async function checkRelease(current, fetch) {
   const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-    headers: { Accept: 'application/vnd.github+json' }, redirect: 'error', signal: AbortSignal.timeout(10_000),
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'T3-Code-Local-Updater' },
+    redirect: 'error', signal: AbortSignal.timeout(10_000),
   });
   if (response.ok) return availableRelease(await response.json(), current);
+}
+
+function downloadTo(url, destination, onProgress) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const stream = createWriteStream(destination);
+    const request = (target, redirects) => {
+      const req = https.get(target, { headers: { 'User-Agent': 'T3-Code-Local-Updater' } }, (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          if (redirects >= 5) return rejectPromise(new Error('Too many redirects'));
+          return request(new URL(res.headers.location, target), redirects + 1);
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          return rejectPromise(new Error(`Download failed: HTTP ${res.statusCode}`));
+        }
+        const total = Number(res.headers['content-length']) || 0;
+        let received = 0;
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          if (onProgress && total) onProgress(received, total);
+        });
+        res.pipe(stream);
+      });
+      req.on('error', rejectPromise);
+      req.setTimeout(60_000, () => req.destroy(new Error('Download timeout')));
+    };
+    stream.on('finish', resolvePromise);
+    stream.on('error', rejectPromise);
+    request(url, 0);
+  });
+}
+
+function appRoot() {
+  return resolve(dirname(process.execPath), '..', '..');
+}
+
+function run(command, args, options = {}) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...options });
+    const err = [];
+    child.stderr.on('data', (chunk) => err.push(chunk));
+    child.on('error', rejectPromise);
+    child.on('close', (code) => code === 0 ? resolvePromise() : rejectPromise(new Error(`${command} exited ${code}: ${Buffer.concat(err)}`)));
+  });
+}
+
+async function installAndRelaunch(newApp, root, { app, dialog }) {
+  const backupDir = join(dirname(root), `.t3-code-local-update`);
+  await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', newApp]);
+  const { response } = await dialog.showMessageBox({
+    type: 'info', title: 'T3 Code Local', message: 'Update ready',
+    detail: 'The new version has been downloaded. Restart to install it now?',
+    buttons: ['Restart and Install', 'Later'], defaultId: 0, cancelId: 1,
+  });
+  if (response !== 0) return false;
+  await rm(backupDir, { recursive: true, force: true });
+  await run('/usr/bin/ditto', [newApp, backupDir]);
+  const helper = join(backupDir, 'apply-update.sh');
+  await writeFile(helper, [
+    '#!/bin/sh', 'set -e',
+    `pid=$1; src=$2; dst=$3; staged=$4`,
+    'while kill -0 "$pid" 2>/dev/null; do sleep 0.5; done',
+    'sleep 1',
+    'rm -rf "$dst"',
+    'mv "$staged" "$dst"',
+    'open "$dst"',
+    '', '', 'rm -f "$0"',
+  ].join('\n'));
+  await chmod(helper, 0o755);
+  const staged = join(backupDir, basename(root));
+  await run('/usr/bin/ditto', [newApp, staged]);
+  spawn('/bin/sh', [helper, String(process.pid), root, staged], { detached: true, stdio: 'ignore' }).unref();
+  app.quit();
+  return true;
 }
 
 function start(current, { app, dialog, net, shell }) {
   if (process.env.T3CODE_DISABLE_AUTO_UPDATE === '1') return;
   app.whenReady().then(() => {
-    let lastOffered;
+    let busy = false;
     const check = async () => {
-      const marker = join(app.getPath('userData'), 'osmawx-last-offered-release');
-      const release = await checkRelease(current, net.fetch);
-      if (!release || release.version === lastOffered ||
-          release.version === await readFile(marker, 'utf8').catch(() => undefined)) return;
-      lastOffered = release.version;
-      const { response } = await dialog.showMessageBox({
-        type: 'info', title: 'T3 Code Local', message: `T3 Code Local ${release.version} is available`,
-        detail: 'Download the new version from osmawx/t3code. Close T3 Code Local before replacing the app.',
-        buttons: ['Open GitHub Release', 'Dismiss'], defaultId: 0, cancelId: 1,
-      });
-      await writeFile(marker, release.version).catch(() => {});
-      if (response === 0) await shell.openExternal(release.url);
+      if (busy) return;
+      busy = true;
+      try {
+        const release = await checkRelease(current, net.fetch);
+        if (!release) return;
+        const marker = join(app.getPath('userData'), 'osmawx-last-offered-release');
+        if (release.version === await readFile(marker, 'utf8').catch(() => undefined)) return;
+        const dir = await mkdtemp(join(tmpdir(), 't3-code-local-'));
+        const archive = join(dir, `${release.version}.zip`);
+        try {
+          await downloadTo(release.download, archive);
+          const extracted = join(dir, 'app');
+          await run('/usr/bin/ditto', ['-x', '-k', archive, extracted]);
+          const candidates = await new Promise((resolvePromise, rejectPromise) => {
+            const found = [];
+            const walk = spawn('/usr/bin/find', [extracted, '-maxdepth', '1', '-name', '*.app'], { stdio: ['ignore', 'pipe', 'pipe'] });
+            let out = '';
+            walk.stdout.on('data', (chunk) => out += chunk);
+            walk.on('error', rejectPromise);
+            walk.on('close', (code) => code === 0 ? resolvePromise(out.trim().split('\n').filter(Boolean)) : rejectPromise(new Error('find failed')));
+          });
+          if (candidates.length !== 1) throw new Error('Expected one .app in the update archive');
+          const root = appRoot();
+          const installed = await installAndRelaunch(candidates[0], root, { app, dialog });
+          if (installed) await writeFile(marker, release.version).catch(() => {});
+          else await writeFile(marker, release.version).catch(() => {});
+        } finally {
+          await rm(dir, { recursive: true, force: true }).catch(() => {});
+        }
+      } catch (error) {
+        console.error('T3 Code Local update check failed:', error);
+      } finally {
+        busy = false;
+      }
     };
     const run = () => check().catch(() => {});
     setTimeout(run, 30_000).unref();
@@ -45,4 +149,4 @@ function start(current, { app, dialog, net, shell }) {
   }).catch(() => {});
 }
 
-module.exports = { availableRelease, checkRelease, start };
+module.exports = { availableRelease, checkRelease, downloadTo, appRoot, start };
