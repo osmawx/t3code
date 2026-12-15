@@ -1,0 +1,81 @@
+name: Release T3 Code Local for macOS
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable fork version, without v (for example 1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+concurrency:
+  group: t3-code-local-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'osmawx/t3code' && github.ref == 'refs/heads/local'
+    runs-on: macos-15-arm64
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: contrib/t3-code-local
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        run: |
+          git ls-remote --tags origin > "$RUNNER_TEMP/tags"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/releases"
+          python3 - <<'PY'
+          import os, runpy
+          from pathlib import Path
+          validate = runpy.run_path('scripts/build-freehand.py')['release_version']
+          temp = Path(os.environ['RUNNER_TEMP'])
+          version = validate(os.environ['VERSION'])
+          candidate = tuple(map(int, version.split('.')))
+          if any(line.split('\t')[-1] == f'refs/tags/v{version}' for line in (temp / 'tags').read_text().splitlines()):
+              raise SystemExit(f'Tag v{version} already exists')
+          for tag in (temp / 'releases').read_text().splitlines():
+              if not tag.startswith('v'):
+                  continue
+              try:
+                  previous = tuple(map(int, validate(tag[1:]).split('.')))
+              except ValueError:
+                  continue
+              if candidate <= previous:
+                  raise SystemExit(f'v{version} must be newer than {tag}')
+          PY
+      - name: Download exact upstream Apple Silicon build
+        run: |
+          test "$(uname -m)" = arm64
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output upstream.zip \
+            https://github.com/pingdotgg/t3code/releases/download/v0.1.15/T3-Code-0.1.15-arm64.zip
+          echo '83b4e65eb974471d5464f403319ec44b768eaa4943cdfd778e8c90b8c1cceaa9  upstream.zip' | shasum -a 256 -c -
+          ditto -x -k upstream.zip upstream
+      - name: Build and package (ad hoc)
+        run: |
+          app="$RUNNER_TEMP/T3 Code Local.app"
+          python3 scripts/build-freehand.py --original "$RUNNER_TEMP/upstream/T3 Code (Beta).app" \
+            --output "$app" --adhoc --release-version "$VERSION"
+          T3_LOCAL_APP="$app" python3 -B -m unittest discover -s scripts -p test_local_build.py
+          node --test scripts/*.test.mjs scripts/*.test.cjs
+          stage="$RUNNER_TEMP/dmg"
+          mkdir -p "$stage"
+          ditto "$app" "$stage/T3 Code Local.app"
+          ln -s /Applications "$stage/Applications"
+          hdiutil create -volname "T3 Code Local" -srcfolder "$stage" -ov -format UDZO \
+            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg"
+      - name: Publish stable release
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "T3 Code Local $VERSION" --notes 'macOS Apple Silicon disk image; ad hoc signed, not notarized. The app downloads and installs new releases automatically.'
+          gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg"
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest

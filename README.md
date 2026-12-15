@@ -1,121 +1,42 @@
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
-</p>
+<img src="assets/icon.svg" width="64" height="64" alt="">
 
-<h1 align="center">T3 Code</h1>
+# T3 Code DOP
 
-<p align="center">The open-source control plane for coding agents.</p>
+Created in [T3 Code](https://t3.codes).
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+## T3 Code Local для macOS
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+Отдельная локальная сборка T3 Code (Beta) 0.1.15 добавляет **Freehand** в **Usage → All providers**. Она читает события `model_call` из журналов Freehand только после разрешения в Usage. Токены берутся из журнала; суммы в долларах — оценки Freehand, а не счёт провайдера.
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+1. Полностью закройте T3 Code (Beta) (`⌘Q`).
+2. Откройте `~/Applications/T3 Code Local.app` и разрешите чтение Freehand в **Usage**.
+3. Для возврата полностью закройте Freehand-сборку и откройте оригинал.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+Обе версии используют `~/.t3` и один профиль Electron: настройки, проекты и история общие, копировать их не нужно. Запускайте версии по очереди. Кэши Usage разделены для совместимости. Автообновление локальной сборки отключено. У неё локальная подпись, поэтому функции, зависящие от подписи разработчика (например, passkeys), могут потребовать использовать оригинал.
 
-## What you get
+Обновление: `python3 scripts/build-freehand.py`. Сборщик проверяет версию оригинала 0.1.15, собирает пакет во временной папке, проверяет подпись и атомарно заменяет `~/Applications/T3 Code Local.app`. Чтобы применить обновление, перезапустите приложение. Оригинальный пакет не изменяется.
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
+На новом Mac для первой сборки добавьте `--init-signing`. Скрипт создаёт в связке ключей входа отдельный неэкспортируемый ключ `T3 Code Local Signing` без изменения системного доверия. Последующие сборки используют тот же сертификат и идентификатор `local.t3code.desktop`. При первом переходе со старых версий macOS может заново запросить доступ. Если ключа нет, обычное обновление остановится, а не сменит подпись.
 
-## Install
+Сборка без запроса пароля связки ключей: `python3 scripts/build-freehand.py --adhoc`. Получится отдельное приложение `~/Applications/T3 Code Local Ad Hoc.app`; обычная сборка не заменяется. Подпись ad hoc не использует ключ из связки, но не гарантирует доступ к уже сохранённым учётным данным macOS при запуске. Не запускайте обе версии одновременно.
 
-### Desktop app
+При редактировании отправленного сообщения текст и вложения возвращаются в поле ввода после принятия команды. Пока провайдер завершает откат, текст можно менять, а отправлять ещё нельзя. При ошибке отката проверьте состояние чата перед повторной отправкой.
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
+Чтобы ответить на своё отправленное текстовое сообщение, нажмите **Reply to this message** (стрелка рядом с копированием). Цитата появится над полем ввода. Её можно открыть или убрать до отправки.
 
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
+### Контекст в чате
 
-### Command line
+Над полем ввода показаны занятость контекста и токены текущего окна. При наведении видны полные числа. Если провайдер не передаёт лимит, процент не показывается. В старых чатах Freehand и Freehand Nessy при открытии подставляются сохранённые значения активной сессии, если T3 ещё не получил их напрямую. Если замера нет или история изменилась после замера, до следующего ответа возможен прочерк.
 
-This installs the `t3` command. Run `t3` to start the server and open the web app.
+- **Сжать** (`/compact`) — провайдер заменяет раннюю часть истории резюме. В Freehand это отдельный запрос к модели. Последние сообщения сохраняются; слишком короткая история не сжимается. До следующего запроса размер после сжатия — оценка.
+- **Очистить** (`/clear`) — следующее сообщение начнёт новую сессию. Переписка не удаляется. До отправки можно нажать **Отменить**.
 
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
-```
+Для локальных `freehand-acp`, `freehand-acp-v2` и `freehand-nessy` сборка подключает расширение ACP из пакета приложения. Общие настройки и скрипты запуска не меняются. Тесты: `node --test scripts/*.test.mjs` и `python -B -m unittest discover -s scripts` через Python из окружения Freehand.
 
-On Windows, in PowerShell:
+## Релизы форка `osmawx/t3code`
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
-```
+Скачайте ZIP из [GitHub Releases](https://github.com/osmawx/t3code/releases/latest), смонтируйте образ и перенесите `T3 Code Local.app` в «Программы». Сборка для **macOS на Apple Silicon**, с подписью ad hoc, без нотариализации Apple. При первом запуске macOS может показать предупреждение — откройте через **Системные настройки → Конфиденциальность и безопасность → Всё равно открыть**.
 
-To try it once without an install, run `npx t3@latest`.
+Приложение само проверяет новые стабильные релизы форка, скачивает DMG, монтирует образ и проверяет подпись нового пакета и предлагает **перезапуститься с установкой**. Установка происходит автоматически после перезапуска: приложение заменяет себя новым пакетом и снова открывается. Если вручную ставить не хочется, нажмите «Later» — обновление предложат снова при следующем запуске.
 
-### Phone
-
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
-
-### Sign in to an agent
-
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
-
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
-
-## Documentation
-
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
-
-## Contributing
-
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
-
-## License
-
-The source code in this repository is licensed under the [MIT License](./LICENSE).
-
-## Trademarks and forks
-
-The MIT license applies **only to the source code**. It does not grant any rights to T3 Tools, Inc.'s trademarks, branding, or trade dress, including the **T3 Code** name, wordmark, logos, and application icons.
-
-If you fork, redistribute, or build on T3 Code's source code:
-
-- **Use your own branding.** Replace the T3 Code name, wordmark, logos, and application icons in any public fork, redistributed build, website, package, or app store listing.
-- **Be explicitly clear that your project is unofficial.** Do not use the T3 Code name, wordmark, logo, or branding in your own projects without making it unmistakably clear that your project is unofficial and not affiliated with or endorsed by T3 Tools, Inc.
-
-Using our name, wordmark, logo, or branding in a way that suggests official status or affiliation is trademark infringement and unlawful. **Any project indicating or implying that it is an official version of T3 Code when it is not will be pursued to the full extent of the law.**
-
-See [TRADEMARK.md](./TRADEMARK.md) for the full trademark and branding policy.
+Для выпуска новой версии: **Actions → Release T3 Code Local for macOS → Run workflow**, ветка `local`. Укажите новую версию без `v`, например `1.0.1`. Сертификат и секреты Apple не нужны. Workflow проверяет хеш оригинальной сборки 0.1.15, собирает и тестирует пакет, загружает DMG в черновик и затем публикует релиз как Latest.
