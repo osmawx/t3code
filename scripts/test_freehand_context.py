@@ -15,7 +15,7 @@ class ContextTests(unittest.TestCase):
         self.agent = Mock(cfg={'context_window': 272000, 'compaction': {'enabled': False}},
                           meta={'last_context_tokens': 42000}, context_est=None, _compacting=False)
         self.agent._session_lock.return_value = nullcontext()
-        self.ctl = SimpleNamespace(agent=self.agent, dir=SimpleNamespace(name='a'), listeners=[], busy=False)
+        self.ctl = SimpleNamespace(agent=self.agent, dir=SimpleNamespace(name='a'), cwd=Path.cwd(), listeners=[], busy=False)
         self.updates = []
         self.conv = ContextConversation(self.ctl, Mock(), lambda msg: self.updates.append(msg['params']['update']))
 
@@ -77,12 +77,50 @@ class ContextTests(unittest.TestCase):
             self.assertIn(expected, message)
             self.assertNotIn('private', message)
 
+    def test_skill_picker_respects_project_trust(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = Path(root) / 'home'
+            cwd = Path(root).resolve() / 'work'
+            for path, description in [(home / 'skills/honey', 'Personal'),
+                                      (cwd / '.agents/skills/honey', 'Project')]:
+                path.mkdir(parents=True)
+                (path / 'SKILL.md').write_text(
+                    f'---\nname: honey\ndescription: {description}\n---\nPrivate instructions')
+            self.ctl.cwd = cwd
+            with patch.dict(os.environ, {'FREEHAND_HOME': str(home)}):
+                for trusted, description in [(False, 'Personal'), (True, 'Project')]:
+                    self.agent.cfg['project_instructions'] = trusted
+                    updates = []
+                    ContextConversation(self.ctl, Mock(), lambda m: updates.append(m['params']['update']))
+                    self.assertEqual(updates[0]['availableCommands'], [
+                        {'name': 'compact', 'description': 'Summarize earlier messages to free context'},
+                        {'name': '$honey', 'description': description, '_meta': {'freehandSkillPath': str(
+                            (cwd / '.agents' if trusted else home) / 'skills/honey/SKILL.md')}},
+                    ])
+
     def test_usage(self):
         self.assertEqual(self.updates[0]['availableCommands'][0]['name'], 'compact')
         self.agent.meta['last_context_tokens'] = 55000
         self.conv.active = True
         self.conv.event({'type': 'model_call'})
         self.assertEqual(self.updates[-1], {'sessionUpdate': 'usage_update', 'used': 55000, 'size': 272000})
+
+    def test_thought_summary_parts_keep_paragraph_boundaries(self):
+        self.conv.active = True
+        for kind, delta in [('reasoning', '**Implementing GIF decoder'),
+                            ('reasoning', ' integration**'), ('block_end', ''),
+                            ('block_end', ''), ('reasoning', ''),
+                            ('reasoning', '**Preparing GIF encoder tests**'),
+                            ('block_end', ''), ('text', 'Done'),
+                            ('model_call', ''), ('reasoning', '**Next step**')]:
+            self.conv.event({'type': kind, 'delta': delta})
+        self.assertEqual([(u['sessionUpdate'], u['content']['text']) for u in self.updates if 'content' in u], [
+            ('agent_thought_chunk', '**Implementing GIF decoder'),
+            ('agent_thought_chunk', ' integration**'),
+            ('agent_thought_chunk', '\n\n**Preparing GIF encoder tests**'),
+            ('agent_message_chunk', 'Done'),
+            ('agent_thought_chunk', '**Next step**'),
+        ])
 
     def compact(self):
         finish = Mock()

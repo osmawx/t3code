@@ -11,8 +11,10 @@ class ForkReleaseTests(unittest.TestCase):
         files = {
             'package.json': '{"version":"0.1.15","buildVersion":"0.1.15","name":"t3code"}',
             'main.cjs': 'disabledByEnv: config.disableAutoUpdate,\n'
+                        'const policy = yield* DesktopUpdatePolicy;\n'
                         'const mockUpdates = config.mockUpdates && policy.message === null;\n'
-                        'else if (policy.feedUrl !== void 0) yield* electronUpdater.setFeedURL({',
+                        'else if (policy.feedUrl !== void 0) yield* electronUpdater.setFeedURL({'
+                        'provider: "generic", url: policy.feedUrl });',
         }
         builder.patch_release(files, '1.0.2')
         self.assertEqual(json.loads(files['package.json']), {
@@ -20,7 +22,7 @@ class ForkReleaseTests(unittest.TestCase):
         self.assertIn('disabledByEnv: config.disableAutoUpdate,', files['main.cjs'])
         self.assertNotIn('setFeedURL', files['main.cjs'])
         self.assertEqual(builder.FORK_UPDATE_CONFIG.splitlines(), [
-            'provider: github', 'owner: a-lagutov', 'repo: t3code', 'releaseType: release',
+            'provider: github', 'owner: osmawx', 'repo: t3code', 'releaseType: release',
             'updaterCacheDirName: t3code-local-updater',
         ])
 

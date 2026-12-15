@@ -4,7 +4,7 @@ import sys
 import threading
 import uuid
 
-from freehand import acp
+from freehand import acp, session
 from freehand.runtime import compaction, providers
 from freehand.runtime.agent import Cancelled, SessionBusy
 
@@ -48,8 +48,14 @@ class ContextConversation(acp.Conversation):
         super().__init__(*args)
         self.error_hint = None
         self.last_usage = None
+        self.thought_part = None
+        trusted = self.ctl.agent.cfg.get('project_instructions') is True
         self.update(sessionUpdate='available_commands_update', availableCommands=[
-            {'name': 'compact', 'description': 'Summarize earlier messages to free context'}])
+            {'name': 'compact', 'description': 'Summarize earlier messages to free context'},
+            *({'name': '$' + skill['name'], 'description': skill['description'],
+               '_meta': {'freehandSkillPath': skill['path']}}
+              for skill in session.skills(self.ctl.cwd, project=trusted)),
+        ])
         self.usage()
 
     def usage(self, *, force=False):
@@ -65,10 +71,20 @@ class ContextConversation(acp.Conversation):
             self.last_usage = (used, size)
 
     def event(self, event):
-        if self.active and event['type'] == 'turn_end' and self.ctl.agent.cfg.get('connection_id') == 'nessy':
+        kind = event['type']
+        if self.active:
+            if kind == 'reasoning' and event.get('delta'):
+                if self.thought_part == 'ended':
+                    event = {**event, 'delta': '\n\n' + event['delta']}
+                self.thought_part = 'streaming'
+            elif kind == 'block_end' and self.thought_part == 'streaming':
+                self.thought_part = 'ended'
+            elif kind in ('tool_start', 'turn_end', 'retry', 'transport_fallback') or (kind == 'text' and event.get('delta')):
+                self.thought_part = None
+        if self.active and kind == 'turn_end' and self.ctl.agent.cfg.get('connection_id') == 'nessy':
             self.error_hint = nessy_error(event.get('summary') or '') if event['status'] == 'error' else None
         super().event(event)
-        if self.active and event['type'] in ('tool_start', 'turn_end', 'compaction', 'model_call'):
+        if self.active and kind in ('tool_start', 'turn_end', 'compaction', 'model_call'):
             self.usage()
 
     def prompt(self, rid, blocks, finish):

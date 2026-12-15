@@ -1,0 +1,121 @@
+name: Release T3 Code Local for macOS
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable fork version, without v (for example 1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+concurrency:
+  group: t3-code-local-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'osmawx/t3code' && github.ref == 'refs/heads/local'
+    runs-on: macos-26
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: contrib/t3-code-local
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate release inputs
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          DEVELOPER_ID_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          for secret in DEVELOPER_ID_P12 DEVELOPER_ID_PASSWORD DEVELOPER_ID_IDENTITY APPLE_ID APPLE_TEAM_ID APPLE_APP_PASSWORD; do
+            if [[ -z "${!secret}" ]]; then echo "::error::Missing repository secret: $secret"; exit 1; fi
+          done
+          git ls-remote --tags origin > "$RUNNER_TEMP/tags"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/releases"
+          python3 - <<'PY'
+          import os, runpy
+          from pathlib import Path
+          validate = runpy.run_path('scripts/build-freehand.py')['release_version']
+          temp = Path(os.environ['RUNNER_TEMP'])
+          version = validate(os.environ['VERSION'])
+          candidate = tuple(map(int, version.split('.')))
+          if any(line.split('\t')[-1] == f'refs/tags/v{version}' for line in (temp / 'tags').read_text().splitlines()):
+              raise SystemExit(f'Tag v{version} already exists')
+          for tag in (temp / 'releases').read_text().splitlines():
+              if not tag.startswith('v'):
+                  continue
+              try:
+                  previous = tuple(map(int, validate(tag[1:]).split('.')))
+              except ValueError:
+                  continue
+              if candidate <= previous:
+                  raise SystemExit(f'v{version} must be newer than {tag}')
+          PY
+      - name: Download exact upstream Apple Silicon build
+        run: |
+          test "$(uname -m)" = arm64
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --output upstream.zip \
+            https://github.com/pingdotgg/t3code/releases/download/v0.1.15/T3-Code-0.1.15-arm64.zip
+          echo '83b4e65eb974471d5464f403319ec44b768eaa4943cdfd778e8c90b8c1cceaa9  upstream.zip' | shasum -a 256 -c -
+          ditto -x -k upstream.zip upstream
+      - name: Build and sign
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          DEVELOPER_ID_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/t3-release.keychain-db"
+          password=$(openssl rand -hex 32)
+          trap 'security delete-keychain "$keychain"; rm -f "$RUNNER_TEMP/t3-release.p12"' EXIT
+          printf '%s' "$DEVELOPER_ID_P12" | base64 -D > "$RUNNER_TEMP/t3-release.p12"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/t3-release.p12" -k "$keychain" -P "$DEVELOPER_ID_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          python3 scripts/build-freehand.py --original "$RUNNER_TEMP/upstream/T3 Code (Beta).app" \
+            --output "$RUNNER_TEMP/T3 Code Local.app" --release-version "$VERSION" --release-identity "$DEVELOPER_ID_IDENTITY"
+      - name: Notarize and package update
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          app="$RUNNER_TEMP/T3 Code Local.app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --wait --timeout 25m \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" \
+            --output-format json > "$RUNNER_TEMP/notary.json"
+          jq -e '.status == "Accepted"' "$RUNNER_TEMP/notary.json"
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose "$app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.zip"
+          python3 - <<'PY'
+          import os, runpy
+          from pathlib import Path
+          folder = Path(os.environ['RUNNER_TEMP'])
+          version = os.environ['VERSION']
+          archive = folder / f'T3-Code-Local-{version}-arm64.zip'
+          manifest = runpy.run_path('scripts/build-freehand.py')['update_manifest'](version, archive)
+          (folder / 'latest-mac.yml').write_text(manifest)
+          PY
+      - name: Publish stable release
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "T3 Code Local $VERSION" --notes 'macOS Apple Silicon; based on T3 Code 0.1.15.'
+          gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.zip" "$RUNNER_TEMP/latest-mac.yml"
+          gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
