@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Build T3 Code Local from the exact T3 Code 0.1.15 macOS bundle."""
 import argparse
-import base64
 import ctypes
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -225,9 +223,8 @@ function freehandContextLaunch(path, args) {
 }
 '''
     name = 'main.cjs'
-    if version is None:
-        files[name] = replace_once(files[name], 'disabledByEnv: config.disableAutoUpdate,', 'disabledByEnv: true,')
-    else:
+    files[name] = replace_once(files[name], 'disabledByEnv: config.disableAutoUpdate,', 'disabledByEnv: true,')
+    if version is not None:
         patch_release(files, version)
     files[name] = replace_once(files[name], 'displayName: `${APP_BASE_NAME} (${stageLabel})`',
                                'displayName: "T3 Code Local"')
@@ -313,12 +310,6 @@ BUNDLE_ID = 'local.t3code.desktop'
 ADHOC_BUNDLE_ID = BUNDLE_ID + '.adhoc'
 SIGNER = APP_NAME + ' Signing'
 FORK_BUNDLE_ID = 'io.github.osmawx.t3code'
-FORK_UPDATE_CONFIG = """provider: github
-owner: osmawx
-repo: t3code
-releaseType: release
-updaterCacheDirName: t3code-local-updater
-"""
 
 
 def release_version(value):
@@ -334,62 +325,8 @@ def patch_release(files, version):
     if 't3codeWebAuthn' in package:
         package['t3codeWebAuthn'] = {'browserPasskeys': False}
     files['package.json'] = json.dumps(package)
-    main = files['main.cjs']
-    # Keep managed update-disable policies, but never let a feed override redirect the fork.
-    main = replace_once(main, 'const policy = yield* DesktopUpdatePolicy;',
-                        'const policy = {...(yield* DesktopUpdatePolicy), allowNightly: false};')
-    main = replace_once(main, 'const mockUpdates = config.mockUpdates && policy.message === null;',
-                        'const mockUpdates = false;')
-    pattern = r'else if \(policy\.feedUrl !== void 0\) yield\* electronUpdater\.setFeedURL\(\{\s*provider: "generic",\s*url: policy\.feedUrl\s*\}\);'
-    main, count = re.subn(pattern, '', main)
-    if count != 1:
-        raise ValueError('Expected exactly one managed feed override')
-    files['main.cjs'] = main
-
-
-def update_manifest(version, archive):
-    version = release_version(version)
-    if archive.name != f'T3-Code-Local-{version}-arm64.zip':
-        raise ValueError(f'Unexpected update archive: {archive.name}')
-    sha = hashlib.sha512()
-    with archive.open('rb') as file:
-        for chunk in iter(lambda: file.read(1024 * 1024), b''):
-            sha.update(chunk)
-    return (f"version: '{version}'\nfiles:\n  - url: {archive.name}\n"
-            f"    sha512: {base64.b64encode(sha.digest()).decode()}\n    size: {archive.stat().st_size}\n"
-            f"releaseDate: '{datetime.now(timezone.utc).isoformat()}'\n")
-
-
-def sign_release(app, identity, staging):
-    # Sign from the inside out; upstream provisioning profiles belong to a different team.
-    for profile in app.rglob('embedded.provisionprofile'):
-        profile.unlink()
-    for root, _, names in os.walk(app, topdown=False):
-        directory = Path(root)
-        for name in sorted(names):
-            path = directory / name
-            if path.is_symlink():
-                continue
-            with path.open('rb') as file:
-                magic = file.read(4).hex()
-            if magic in {'feedface', 'cefaedfe', 'feedfacf', 'cffaedfe', 'cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca'}:
-                sign_release_code(path, identity, staging)
-        if directory.suffix in {'.app', '.framework', '.xpc'}:
-            sign_release_code(directory, identity, staging)
-
-
-def sign_release_code(path, identity, staging):
-    details = subprocess.run(['codesign', '-d', '--entitlements', ':-', str(path)],
-                             capture_output=True, check=True).stdout
-    command = ['codesign', '--force', '--sign', identity, '--timestamp', '--options', 'runtime']
-    if details:
-        safe_entitlements = {k: v for k, v in plistlib.loads(details).items() if k.startswith('com.apple.security.')}
-        if safe_entitlements:
-            entitlements = staging / 'release-entitlements.plist'
-            entitlements.write_bytes(plistlib.dumps(safe_entitlements))
-            command.extend(['--entitlements', str(entitlements)])
-    subprocess.run([*command, str(path)], check=True)
-
+    files['main.cjs'] += ("\nrequire(require('node:path').join(process.resourcesPath, 'fork-updates.cjs'))"
+                          f".start({json.dumps(version)}, require('electron'));\n")
 
 
 def signing_identity(create):
@@ -453,15 +390,13 @@ def build_icon(resources, info, staging):
     info.update(CFBundleIconName=icon['CFBundleIconName'], CFBundleIconFile=icon['CFBundleIconFile'])
 
 
-def build(original, destination, init_signing=False, *, adhoc=False, version=None, identity=None):
+def build(original, destination, init_signing=False, *, adhoc=False, version=None):
     if adhoc and init_signing:
         raise ValueError('Ad hoc signing does not use a signing identity')
     if version is not None:
         release_version(version)
-        if adhoc or init_signing or not identity or not identity.startswith('Developer ID Application: '):
-            raise ValueError('Release builds require a Developer ID Application identity')
-    elif identity is not None:
-        raise ValueError('Release identity requires a release version')
+        if not adhoc or init_signing:
+            raise ValueError('Fork releases use ad hoc signing; pass --adhoc.')
     bundle_id = FORK_BUNDLE_ID if version else ADHOC_BUNDLE_ID if adhoc else BUNDLE_ID
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.resolve() == original.resolve() or destination.suffix != '.app':
@@ -481,25 +416,23 @@ def build(original, destination, init_signing=False, *, adhoc=False, version=Non
         info.update(CFBundleDisplayName=APP_NAME, CFBundleIdentifier=bundle_id)
         if version:
             info.update(CFBundleShortVersionString=version, CFBundleVersion=version)
-            (archive.parent / 'app-update.yml').write_text(FORK_UPDATE_CONFIG)
+            (archive.parent / 'app-update.yml').unlink()
+            shutil.copyfile(Path(__file__).with_name('fork-updates.cjs'), archive.parent / 'fork-updates.cjs')
         helper = info['CFBundleName'] + ' Helper'
         if not (contents / 'Frameworks' / (helper + '.app') / 'Contents/MacOS' / helper).is_file():
             raise FileNotFoundError(f'Missing Electron helper: {helper}')
         build_icon(archive.parent, info, Path(staging))
         info['ElectronAsarIntegrity']['Resources/app.asar']['hash'] = integrity
         plist.write_bytes(plistlib.dumps(info))
-        if version:
-            sign_release(app, identity, Path(staging))
-        else:
-            # The vendor identity is unavailable. Preserve nested code signatures and only
-            # carry entitlements that do not require the vendor's provisioning profile.
-            entitlements = Path(staging) / 'entitlements.plist'
-            original_entitlements = plistlib.loads(subprocess.check_output(
-                ['codesign', '-d', '--entitlements', ':-', str(original)], stderr=subprocess.DEVNULL))
-            entitlements.write_bytes(plistlib.dumps({k: v for k, v in original_entitlements.items()
-                                                     if k.startswith('com.apple.security.')}))
-            subprocess.run(['codesign', '--force', '--sign', '-' if adhoc else signing_identity(init_signing), '--timestamp=none',
-                            '--entitlements', str(entitlements), str(app)], check=True)
+        # The vendor identity is unavailable. Preserve nested code signatures and only
+        # carry entitlements that do not require the vendor's provisioning profile.
+        entitlements = Path(staging) / 'entitlements.plist'
+        original_entitlements = plistlib.loads(subprocess.check_output(
+            ['codesign', '-d', '--entitlements', ':-', str(original)], stderr=subprocess.DEVNULL))
+        entitlements.write_bytes(plistlib.dumps({k: v for k, v in original_entitlements.items()
+                                                 if k.startswith('com.apple.security.')}))
+        subprocess.run(['codesign', '--force', '--sign', '-' if adhoc else signing_identity(init_signing), '--timestamp=none',
+                        '--entitlements', str(entitlements), str(app)], check=True)
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
         # ditto preserves the vendor bundle date, which can leave the old Dock icon cached.
         os.utime(app, None)
@@ -511,7 +444,6 @@ if __name__ == '__main__':
     parser.add_argument('--original', type=Path, default=ORIGINAL)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--release-version', type=release_version)
-    parser.add_argument('--release-identity')
     signing = parser.add_mutually_exclusive_group()
     signing.add_argument('--init-signing', action='store_true', help='Create a dedicated local signing identity once')
     signing.add_argument('--adhoc', action='store_true', help='Build a separate app without a Keychain signing key')
@@ -521,5 +453,5 @@ if __name__ == '__main__':
     if args.release_version and not args.output:
         parser.error('Release builds require an explicit --output')
     build(args.original.resolve(), output.absolute(), args.init_signing, adhoc=args.adhoc,
-          version=args.release_version, identity=args.release_identity)
+          version=args.release_version)
     print(output)
