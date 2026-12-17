@@ -1,0 +1,21 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: cargo
+    directories:
+      - /native/hyprland-snap-shot
+      - /native/kde-snap-shot
+      - /native/resource-monitor
+    schedule:
+      interval: weekly
+  - package-ecosystem: gradle
+    directory: /apps/mobile-nitro/android
+    schedule:
+      interval: weekly
