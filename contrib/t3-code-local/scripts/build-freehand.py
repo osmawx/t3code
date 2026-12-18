@@ -116,7 +116,79 @@ def patch_freehand_icon(files):
                                'driverKind:i.driverKind,displayName:i.label,acpRegistryIconUrl:i.iconUrl,iconClassName:r')
 
 
+def patch_thread_context(files):
+    # Carry the optional ACP metadata through both copies of the provider-thread schema.
+    for name, anchor, field in (
+        ('src-BEASriXP.mjs', 'const A3=C({usedTokens:z,', 'contextParts:g(k(C({kind:L,name:j,tokens:z}))),'),
+        ('diffRendering-DymrpUg7.js', 'var gje=z({usedTokens:J,', 'contextParts:F(B(z({kind:q,name:L,tokens:J}))),'),
+    ):
+        files[name] = replace_once(files[name], anchor, anchor + field)
+    name = 'runtimeLayer-C_f5DgFI.mjs'
+    anchor = 'usage:{usedTokens:t.used,...t.size>0?{maxTokens:t.size}:{},'
+    files[name] = replace_once(files[name], anchor, anchor + '...t3ContextFields(t),') + '''
+function t3ContextFields(update) {
+  const info = update._meta?.t3Context;
+  if (!info) return;
+  const {parts, autoCompactThreshold} = info;
+  const fields = {};
+  if (Number.isSafeInteger(autoCompactThreshold) && autoCompactThreshold > 0)
+    fields.autoCompactThreshold = autoCompactThreshold;
+  if (Array.isArray(parts) && parts.length <= 512 && parts.every(p =>
+      ['system','tools','mcp','skills','memory','servers'].includes(p?.kind) &&
+      typeof p.name === 'string' && p.name.length <= 192 && Number.isSafeInteger(p.tokens) && p.tokens > 0))
+    fields.contextParts = parts.map(({kind,name,tokens}) => ({kind,name,tokens}));
+  return fields;
+}
+'''
+    name = 'collapsible-DDFZ63O2.js'
+    anchor = 'usedTokens:t,totalProcessedTokens:zQ(a.totalProcessedTokens),'
+    files[name] = replace_once(files[name], anchor, anchor + 'contextParts:a.contextParts,')
+    name = 'threadDetailsItems-ClHn75pa.js'
+    files[name] = replace_once(files[name], 'id:`context`,label:t(`Context window`),defaultVisible:!1',
+                               'id:`context`,label:t(`Context window`),defaultVisible:!0')
+    files[name] = replace_once(files[name], 'e.id===`usage`||e.id===`context`?', 'e.id===`usage`?')
+    name = 'ThreadRouteView-D9vnULoe.js'
+    route = files[name]
+    old = route[route.index('function NA(e){'):route.index('function PA(e){', route.index('function NA(e){'))]
+    files[name] = replace_once(route, old, '''function NA({usage}) {
+  const title = $a()({$_hash:`000eb0d8ff801e9b`,$_tree:`Context`,context:`context window row label`});
+  return $.jsx(vA, {headingId:'thread-details-context-heading', title, children:threadContext($, Si(), usage)});
+}
+''')
+
+
+def patch_scrollbars(files):
+    files['diffRendering-iPGVJzTB.css'] += '\n' + Path(__file__).with_name('scrollbars.css').read_text()
+    files['main-BhaM5q58.js'] += '''
+import {onViewportScroll} from './t3-scrollbars.js';
+document.addEventListener('scroll', onViewportScroll, true);
+'''
+    # The tree and code diff have independent shadow roots and stylesheets.
+    for name, anchor, root in (
+        ('FileExplorerPane-BZJoBC7k.js', 'function be(e,t){xe(e,t),ye(t),_e(e,t)', 't'),
+        ('WorkerPoolContext-BQy5ZTIb.js', 'connectedCallback(){let e=this.shadowRoot??this.attachShadow({mode:`open`});w(e)', 'e'),
+    ):
+        files[name] = replace_once(files[name], anchor, anchor + f';{root}.addEventListener("scroll",onViewportScroll,true)')
+        files[name] += "\nimport {onViewportScroll} from './t3-scrollbars.js';\n"
+    name = 'FileExplorerPane-BZJoBC7k.js'
+    files[name] = replace_once(files[name], '&:hover {\n      --trees-scrollbar-thumb-current:',
+                               '&[data-t3-scrolling] {\n      --trees-scrollbar-thumb-current:')
+    files[name] = replace_once(files[name], '&::-webkit-scrollbar-thumb {', '''&::-webkit-scrollbar-thumb:hover,
+    &::-webkit-scrollbar-thumb:active { background-color: var(--trees-scrollbar-thumb); }
+    &::-webkit-scrollbar-thumb {''')
+    name = 'getDiffFileInput-BSYf5nlf.js'
+    files[name] = replace_once(files[name], '&:hover [data-code]::-webkit-scrollbar-thumb{',
+        '& [data-code][data-t3-scrolling]::-webkit-scrollbar-thumb,& [data-code]::-webkit-scrollbar-thumb:hover,'
+        '& [data-code]::-webkit-scrollbar-thumb:active{')
+    name = 'ThreadTerminalDrawer-CnEFLGHS.js'
+    anchor = 't!==0&&(this.core.scroll(t),'
+    files[name] = replace_once(files[name], anchor, anchor + 'showScrollbar(this.scrollbar),')
+    files[name] += "\nimport {showScrollbar} from './t3-scrollbars.js';\n"
+
+
 def patch(files, *, version=None):
+    patch_thread_context(files)
+    patch_scrollbars(files)
     patch_reply(files)
     for name in ('src-BEASriXP.mjs', 'diffRendering-DymrpUg7.js'):
         files[name] = replace_once(files[name], PROVIDERS, PROVIDERS + ',`freehand`')
@@ -253,9 +325,11 @@ def rebuild(archive, output, *, version=None):
                 elif 'offset' in entry:
                     yield name, entry
 
-        wanted = {'main.cjs', 'server-Ie9T7x7j.mjs', 'src-BEASriXP.mjs',
+        wanted = {'main.cjs', 'main-BhaM5q58.js', 'server-Ie9T7x7j.mjs', 'src-BEASriXP.mjs',
                   'diffRendering-DymrpUg7.js', 'usageProviders-DtlYNVGE.js',
                   'AddProviderInstanceDialog-CR8mQBH0.js', 'collapsible-DDFZ63O2.js', '_chat.usage-C6-RD2EI.js',
+                  'threadDetailsItems-ClHn75pa.js', 'FileExplorerPane-BZJoBC7k.js', 'WorkerPoolContext-BQy5ZTIb.js',
+                  'getDiffFileInput-BSYf5nlf.js', 'ThreadTerminalDrawer-CnEFLGHS.js',
                   'ThreadRouteView-D9vnULoe.js', 'diffRendering-iPGVJzTB.css', 'runtimeLayer-C_f5DgFI.mjs',
                   'ReadOnlyThreadTimeline-CiBrpDmJ.js', 'ChatMarkdown-DeMNfQ00.js', 'model-BxAJ8pVx.mjs'}
         if version is not None:
@@ -274,6 +348,9 @@ def rebuild(archive, output, *, version=None):
             patched[name] = Path(__file__).with_name(name).read_text()
 
         assets = dist['client']['files']['assets']['files']
+        assets['t3-scrollbars.js'] = {'offset': '0', 'size': 0}
+        packed.append(('t3-scrollbars.js', assets['t3-scrollbars.js']))
+        patched['t3-scrollbars.js'] = Path(__file__).with_name('scrollbars.mjs').read_text()
         assets['freehand.svg'] = {'offset': '0', 'size': 0}
         packed.append(('freehand.svg', assets['freehand.svg']))
         patched['freehand.svg'] = (Path(__file__).resolve().parents[1] / 'assets/freehand.svg').read_text()

@@ -33,3 +33,45 @@
   color: var(--accent-foreground);
 }
 .chat-context-action:focus-visible { outline: 2px solid currentColor; }
+
+[data-thread-details-block-id=context] h3 {
+  color: var(--foreground);
+  font-size: 13px;
+}
+.thread-context {
+  --tc-neutral: color-mix(in srgb, var(--foreground) 52%, transparent);
+  color: var(--muted-foreground);
+  padding: 0 10px 4px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.thread-context :is([data-kind=messages],[data-kind=input],[data-kind=used]) { --tc-fill: #378de6 }
+.thread-context :is([data-kind=mcp],[data-kind=output]) { --tc-fill: #e66922 }
+.thread-context [data-kind=tools] { --tc-fill: #08a589 }
+.thread-context [data-kind=system] { --tc-fill: #d89005 }
+.thread-context [data-kind=buffer] { --tc-fill: color-mix(in srgb, var(--foreground) 30%, transparent) }
+.thread-context [data-kind=free] { --tc-fill: color-mix(in srgb, var(--foreground) 9%, transparent) }
+.tc-summary, .thread-context summary, .thread-context details > div > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.thread-context :is(.tc-summary,summary,details > div > div) > span { margin-inline-start: auto; white-space: nowrap }
+.tc-summary, .tc-row > :last-child { color: var(--foreground) }
+.tc-summary span { color: var(--muted-foreground) }
+.tc-meter { display: flex; height: 4px; margin: 5px 0 6px; border-radius: 4px; overflow: hidden }
+.tc-meter span, .tc-row i { background: var(--tc-fill, var(--tc-neutral)); border-radius: 2px }
+.tc-rows { display: grid; grid-template-columns: 10px minmax(0,1fr) auto auto; column-gap: 12px }
+.tc-row { display: grid; grid-template-columns: subgrid; grid-column: 1/-1; align-items: center; min-height: 24px }
+.tc-row i { height: 10px }
+.tc-row > span:nth-last-child(-n+2) { text-align: end; white-space: nowrap }
+.tc-row[data-kind=buffer], .tc-row[data-kind=free]:not([data-kind=buffer] + *) { margin-top: 14px }
+.tc-row a { text-decoration: underline dotted; text-underline-offset: 3px }
+.thread-context details:first-of-type { margin-top: 12px }
+.thread-context summary { min-height: 24px; cursor: pointer; align-items: center }
+.thread-context summary::before { content: ''; width: 5px; height: 5px; margin: 0 5px 0 2px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg) }
+.thread-context details[open] summary::before { transform: rotate(135deg) }
+.thread-context details > div { font-size: 12px; padding-inline-start: 20px; line-height: 1.8 }
+.thread-context :is(a,summary):is(:hover,:focus-visible) { color: var(--foreground) }

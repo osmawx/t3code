@@ -1,4 +1,6 @@
 """Extend only this T3 process's Freehand ACP conversation; keep its local catalog and settings."""
+import json
+import re
 import runpy
 import sys
 import threading
@@ -43,6 +45,46 @@ def nessy_error(summary):
         return 'Nessy: выбранная модель не поддерживает параметр enable_thinking.'
 
 
+def context_details(agent):
+    # Only count what is present in this window. Never reopen files or query MCP servers.
+    parts = []
+
+    def add(kind, value, name=''):
+        tokens = compaction.estimate(value)
+        if tokens:
+            parts.append({'kind': kind, 'name': name[:96], 'tokens': tokens})
+
+    add('system', agent.prompt)
+    for tool in agent.tools:
+        name = tool.get('name', '')
+        add('mcp' if name.startswith('mcp__') else 'tools',
+            json.dumps(tool, ensure_ascii=False, separators=(',', ':')), name)
+
+    # Freehand inserts its context block only in the first user message. It can
+    # disappear after compaction. Do not interpret later examples as instructions.
+    first = agent.items[0] if agent.items else {}
+    text = compaction.text(first.get('content')) if first.get('role') == 'user' else ''
+    if text.startswith('<context>\n') and '\n</context>' in text:
+        header = text.partition('\n</context>')[0]
+        for match in re.finditer(r'^<(user_instructions|project_instructions) path="([^"\n]+)">\n.*?\n</\1>',
+                                 header, re.M | re.S):
+            add('memory', match[0], match[2].rsplit('/', 1)[-1])
+        for tag, kind in [('skills', 'skills'), ('mcp_servers', 'servers')]:
+            block = re.search(rf'^<{tag}>\n(.*?)\n</{tag}>', header, re.M | re.S)
+            if block:
+                intro, *entries = block[1].split('\n- ')
+                add(kind, intro)
+                for entry in entries:
+                    name = entry.partition(':')[0] if kind == 'skills' else entry
+                    add(kind, entry, name if re.fullmatch(r'[\w.-]+', name) else '')
+
+    result = {'parts': parts}
+    settings = compaction.settings(agent.cfg)
+    if settings['enabled'] and (threshold := compaction.threshold(agent.cfg, settings)):
+        result['autoCompactThreshold'] = threshold
+    return result
+
+
 class ContextConversation(acp.Conversation):
     def __init__(self, *args):
         super().__init__(*args)
@@ -67,7 +109,11 @@ class ContextConversation(acp.Conversation):
                     else agent.meta.get('last_context_tokens'))
         size = agent.cfg.get('context_window') or 0
         if used and (force or self.last_usage != (used, size)):
-            self.update(sessionUpdate='usage_update', used=used, size=size)
+            try:
+                extra = {'_meta': {'t3Context': context_details(agent)}}
+            except (AttributeError, TypeError, ValueError):
+                extra = {}  # Unsupported agent versions still report the measured total.
+            self.update(sessionUpdate='usage_update', used=used, size=size, **extra)
             self.last_usage = (used, size)
 
     def event(self, event):

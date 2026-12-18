@@ -1,0 +1,21 @@
+/* Keep the scrollbar gutter and hit target stable, even while transparent. */
+.\[scrollbar-width\:thin\], .chat-markdown pre, .scrollbar-thumb-foreground\/18, .scrollbar-track-transparent {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+:where(:not(iframe))::-webkit-scrollbar { height: var(--app-scrollbar-width) }
+::-webkit-scrollbar-thumb { background-color: transparent !important }
+[data-t3-scrolling]::-webkit-scrollbar-thumb { background-color: var(--app-scrollbar-thumb) !important }
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--app-scrollbar-thumb-hover) !important }
+[data-slot=scroll-area-scrollbar], [role=scrollbar] {
+  opacity: 0 !important;
+  transition: opacity 150ms ease-out !important;
+}
+[data-slot=scroll-area-scrollbar]:is([data-scrolling],:hover,:active,:focus-visible),
+[role=scrollbar]:is([data-t3-scrolling],:hover,:active,:focus-visible) {
+  opacity: 1 !important;
+  transition-duration: 60ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot=scroll-area-scrollbar], [role=scrollbar] { transition: none !important }
+}
