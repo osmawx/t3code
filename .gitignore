@@ -51,3 +51,10 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+# Keep any old local reference copies out of Git.
+/.repos/
+
+# Template workflow cache and Python hook artifacts.
+/.local/
+__pycache__/

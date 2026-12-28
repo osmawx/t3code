@@ -251,9 +251,7 @@ ENV/**
 **/e2e/**
 
 # ---- t3code ----
-# Vendored read-only reference checkouts of upstream Effect and Alchemy
-# (see scripts/lib/reference-repos.ts). Nothing imports from them; findings
-# there belong upstream.
+# Ignore reference copies left over in existing checkouts.
 .repos/**
 
 # Generated code. Review its source (the script, GraphQL document, schema
