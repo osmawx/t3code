@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from freehand import acp, control, session
-from freehand_context import ContextConversation
+from freehand_context import ContextConversation, ContextServer, predict_prompt
 
 
 class ContextTests(unittest.TestCase):
@@ -97,6 +97,70 @@ class ContextTests(unittest.TestCase):
                         {'name': '$honey', 'description': description, '_meta': {'freehandSkillPath': str(
                             (cwd / '.agents' if trusted else home) / 'skills/honey/SKILL.md')}},
                     ])
+
+    def test_prompt_suggestion_only_after_opted_in_success(self):
+        self.ctl.worker = Mock()
+        finish = Mock()
+
+        def send(*_):
+            self.conv.event({'type': 'text', 'delta': 'Fixed the issue.'})
+            self.conv.event({'type': 'turn_end', 'status': 'replied'})
+
+        self.ctl.send = send
+        blocks = [{'type': 'text', 'text': 'Fix it'}]
+        with patch.object(session, 'credentials_problem', return_value=None), patch(
+            'freehand_context.predict_prompt', return_value='Add a regression test.'
+        ) as predict:
+            self.conv.prompt(1, blocks, finish)
+            self.conv.finished.join(2)
+            predict.assert_not_called()
+            self.conv.prompt(2, blocks, finish, suggestion=('run-2', 'Fix it'))
+            self.conv.finished.join(2)
+            self.conv.suggestion_worker.join(2)
+            self.assertEqual(finish.call_args.args, (2, {'result': {'stopReason': 'end_turn'}}))
+            self.assertEqual(self.updates[-1], {
+                'sessionUpdate': 'prompt_suggestions_update', '_meta': {'t3RunId': 'run-2'},
+                'suggestions': [{'prompt': [{'type': 'text', 'text': 'Add a regression test.'}]}],
+            })
+            self.assertEqual(predict.call_args.args[1:], ('Fix it', 'Fixed the issue.'))
+
+    def test_stale_suggestion_is_not_published(self):
+        with patch('freehand_context.predict_prompt', return_value='Continue.'):
+            self.conv.suggestion_revision = 2
+            self.conv.suggest(1, {}, 'old-run', 'Continue?', 'Yes.')
+        self.assertFalse(any(u['sessionUpdate'] == 'prompt_suggestions_update' for u in self.updates))
+
+    def test_prompt_metadata_is_not_part_of_chat(self):
+        server = ContextServer(Mock())
+        server.initialized = True
+        server.sessions['example'] = Mock()
+        blocks = [{'type': 'text', 'text': 'Keep this unchanged.'}]
+        server.dispatch('session/prompt', {'sessionId': 'example', 'prompt': blocks,
+                        '_meta': {'t3SuggestionRun': 'run', 't3SuggestionUser': 'Just the user text'}}, 7)
+        server.sessions['example'].prompt.assert_called_once_with(
+            7, blocks, server.finish, suggestion=('run', 'Just the user text'))
+
+    def test_prediction_uses_same_provider_without_tools(self):
+        from freehand.runtime import providers
+
+        cfg = {'provider': providers.CHAT, 'model': 'my-model', 'auth': 'none',
+               'api_base': 'https://example.test/v1', 'request_extra': {'tools': ['should not be sent']}}
+        with patch.object(providers, '_post') as post:
+            def respond(*_):
+                return {'choices': [{'finish_reason': 'stop', 'message': {'content': 'Добавь тест.'}}]}
+            post.side_effect = respond
+            self.assertEqual(predict_prompt(cfg, 'Исправь ошибку.', 'Исправил.'), 'Добавь тест.')
+            request, url, _, body, _ = post.call_args.args
+            self.assertEqual(url, 'https://example.test/v1/chat/completions')
+            self.assertEqual(body['model'], cfg['model'])
+            self.assertEqual(request.tools, [])
+            self.assertFalse(body.get('tools'))
+            self.assertEqual(cfg['request_extra']['tools'], ['should not be sent'])
+            self.assertIn('Исправь ошибку.', body['messages'][1]['content'])
+            for bad in ('NONE', '/clear', 'first line\nsecond line'):
+                post.side_effect = None
+                post.return_value = {'choices': [{'finish_reason': 'stop', 'message': {'content': bad}}]}
+                self.assertIsNone(predict_prompt(cfg, 'user', 'assistant'))
 
     def test_usage(self):
         self.assertEqual(self.updates[0]['availableCommands'][0]['name'], 'compact')

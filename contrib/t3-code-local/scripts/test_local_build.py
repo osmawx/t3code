@@ -188,6 +188,64 @@ assert.equal(icon({source:'registry',agentId:'other',registryIconUrl:'https://ex
   'https://example.com/icon.svg');
 ''', text=True, check=True)
 
+    def test_freehand_prediction_uses_native_composer(self):
+        with (Path(os.environ.get('T3_ORIGINAL_APP', builder.ORIGINAL)) / 'Contents/Resources/app.asar').open('rb') as src:
+            _, size, _, length = struct.unpack('<4I', src.read(16))
+            dist = json.loads(src.read(length))
+            for name in ('apps', 'server', 'dist'):
+                dist = dist['files'][name]
+            dist = dist['files']
+
+            def read(entry):
+                src.seek(8 + size + int(entry['offset']))
+                return src.read(entry['size']).decode()
+
+            runtime = builder.patch_prompt_suggestions(read(dist['runtimeLayer-C_f5DgFI.mjs']))
+            route = read(dist['client']['files']['assets']['files']['ThreadRouteView-D9vnULoe.js'])
+        start = runtime.index('let predictionMeta;')
+        prepare = runtime[start:runtime.index('yield*followPrompt(se', start)]
+        start = runtime.index('if(n.sessionUpdate===`prompt_suggestions_update`')
+        publish = runtime[start:runtime.index('if(ne&&l.extractSubagent', start)]
+        keyboard = route[route.index('function _D('):route.index('function vD(')]
+        keyboard += route[route.index('function yD('):route.index('var bD=')]
+        subprocess.run(['node', '--input-type=module'], input=f'''
+import assert from 'node:assert/strict';
+let enabled = false, freehandPrediction, published;
+const l = {{freehandSuggestions:true}}, h = 'acpRegistry';
+const Q = function*(value) {{return value;}};
+const u = {{get promptSuggestions() {{return Q(enabled);}}}};
+const emitProviderEvent = function*(event) {{published = event;}};
+function* request(e, n) {{ {prepare} return predictionMeta; }}
+function* update(e) {{const n = e.update; {publish} }}
+const input = {{appThread:{{lineage:{{}}}},threadId:'thread',runId:'new',message:{{text:'Fix the bug'}}}};
+const text = 'Add a regression test.';
+const notification = (sessionId, t3RunId) => ({{sessionId,update:{{sessionUpdate:'prompt_suggestions_update',
+  _meta:{{t3RunId}},suggestions:[{{prompt:[{{type:'text',text}}]}}]}}}});
+assert.equal(request(input, 'session').next().value, undefined);
+enabled = true;
+assert.deepEqual(request(input, 'session').next().value,
+  {{t3SuggestionRun:'new',t3SuggestionUser:'Fix the bug'}});
+update(notification('another-session', 'new')).next();
+update(notification('session', 'old')).next();
+assert.equal(published, undefined);
+update(notification('session', 'new')).next();
+assert.deepEqual(published, {{type:'prompt_suggestion.updated',driver:h,threadId:'thread',runId:'new',text}});
+{keyboard}
+const Ps = String, lg = () => null, Hg = Symbol(), ug = Symbol(), xg = Symbol();
+for (const key of ['Tab', 'ArrowRight']) {{
+  const promptRef = {{current:''}};
+  const handle = yD({{promptSuggestion:published.text, promptRef,
+    resolveActiveComposerTrigger:() => ({{trigger:null}}),
+    applyPromptReplacement:(from,to,value) => {{assert.equal(from+to,0);promptRef.current=value;return true;}},
+    submitComposer:() => assert.fail('accepting must not send')}});
+  assert.equal(handle(key, {{isComposing:true}}), false);
+  assert.equal(promptRef.current, '');
+  assert.equal(handle(key, {{}}), true);
+  assert.equal(promptRef.current, text);
+  assert.equal(handle(key, {{}}), false);
+}}
+''', text=True, check=True)
+
     def test_adhoc_does_not_replace_certificate_signed_app(self):
         with tempfile.TemporaryDirectory() as root:
             app = Path(root) / 'T3 Code Local.app'
@@ -215,7 +273,7 @@ assert.equal(icon({source:'registry',agentId:'other',registryIconUrl:'https://ex
             self.assertFalse((new / 'version2').exists())
 
     def test_draft_ready_before_rollback_finishes(self):
-        with (builder.ORIGINAL / 'Contents/Resources/app.asar').open('rb') as src:
+        with (Path(os.environ.get('T3_ORIGINAL_APP', builder.ORIGINAL)) / 'Contents/Resources/app.asar').open('rb') as src:
             _, size, _, length = struct.unpack('<4I', src.read(16))
             def find(item):
                 for name, child in item.get('files', {}).items():

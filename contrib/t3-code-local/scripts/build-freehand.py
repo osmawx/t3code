@@ -116,6 +116,40 @@ def patch_freehand_icon(files):
                                'driverKind:i.driverKind,displayName:i.label,acpRegistryIconUrl:i.iconUrl,iconClassName:r')
 
 
+def patch_prompt_suggestions(runtime):
+    runtime = replace_once(runtime, 'compactViaAdvertisedCommand:!0,...o?',
+        'compactViaAdvertisedCommand:!0,freehandSuggestions:e.settings.source===`local`&&'
+        'isFreehandLauncher(e.settings.commandPath),...o?')
+    runtime = replace_once(runtime, 'openSession:z(`AcpAdapterV2.openSession`)(function*(u){',
+        'openSession:z(`AcpAdapterV2.openSession`)(function*(u){let freehandPrediction;')
+    runtime = replace_once(runtime, 'Xn=Z(function*(e){let t=yield*$(E),n=e.update;', '''Xn=Z(function*(e){let t=yield*$(E),n=e.update;
+if(n.sessionUpdate===`prompt_suggestions_update` && l.freehandSuggestions){
+  const pending = freehandPrediction;
+  if(!pending || pending.sessionId !== e.sessionId || pending.runId !== n._meta?.t3RunId) return;
+  freehandPrediction = undefined;
+  const prompt = n.suggestions[0]?.prompt;
+  const text = prompt?.length === 1 && prompt[0].type === `text` ? prompt[0].text.trim() : ``;
+  if(text && text.length <= 240 && (yield*(u.promptSuggestions??Q(!1))))
+    yield*emitProviderEvent({type:`prompt_suggestion.updated`,driver:h,threadId:pending.threadId,runId:pending.runId,text});
+  return;
+}
+''')
+    runtime = replace_once(runtime, '...l.clientCapabilitiesMeta?{_meta:l.clientCapabilitiesMeta}:{}},clientInfo:',
+        '...l.freehandSuggestions?{session:{promptSuggestions:{}}}:{},'
+        '...l.clientCapabilitiesMeta?{_meta:l.clientCapabilitiesMeta}:{}},clientInfo:')
+    return replace_once(runtime, 'yield*followPrompt(se,e=>Te===void 0?sendPromptWhenIdle(se,()=>Ht.prompt({prompt:p.prompt},we),e)', '''let predictionMeta;
+if(l.freehandSuggestions){
+  freehandPrediction = undefined;
+  const text = e.message.text.trim();
+  if(e.appThread.lineage.relationshipToParent !== `subagent` && text && !text.startsWith(`/`) &&
+      (yield*(u.promptSuggestions??Q(!1)))){
+    freehandPrediction = {sessionId:n,threadId:e.threadId,runId:e.runId};
+    predictionMeta = {t3SuggestionRun:e.runId,t3SuggestionUser:text.slice(0,4000)};
+  }
+}
+yield*followPrompt(se,e=>Te===void 0?sendPromptWhenIdle(se,()=>Ht.prompt({prompt:p.prompt,...predictionMeta?{_meta:predictionMeta}:{}},we),e)''')
+
+
 def patch_thread_context(files):
     # Carry the optional ACP metadata through both copies of the provider-thread schema.
     for name, anchor, field in (
@@ -254,7 +288,7 @@ function T3ChatContext(props) { return chatContextBar($, Si(), wS, props); }
     # Use the same Freehand interpreter and launcher for both discovery and chat.
     # Other local agents, the original app and the shared launcher remain untouched.
     name = 'runtimeLayer-C_f5DgFI.mjs'
-    runtime = files[name]
+    runtime = patch_prompt_suggestions(files[name])
     for old, new in (
         ('normalizeAcpRegistryCommands(e){', 'normalizeAcpRegistryCommands(e,settings){'),
         ('yield*d.handleSessionUpdate(e=>{let t=e.update;if(t.sessionUpdate===`available_commands_update`)'
