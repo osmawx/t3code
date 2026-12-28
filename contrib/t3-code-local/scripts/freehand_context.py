@@ -1,5 +1,6 @@
 """Extend only this T3 process's Freehand ACP conversation; keep its local catalog and settings."""
 import json
+import os
 import re
 import runpy
 import sys
@@ -86,7 +87,10 @@ class ContextServer(acp.Server):
                 if isinstance(run, str) and 0 < len(run) <= 256 and isinstance(text, str) and text.strip():
                     conv.prompt(rid, params.get('prompt'), self.finish, suggestion=(run, text[:4000]))
                     return {}
-        return super().dispatch(method, params, rid)
+        result = super().dispatch(method, params, rid)
+        if method == 'initialize' and (version := os.environ.get('T3_FREEHAND_VERSION')):
+            result['agentInfo']['version'] = version
+        return result
 
 
 def context_details(agent):

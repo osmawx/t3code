@@ -39,10 +39,31 @@ Created in [T3 Code](https://t3.codes).
 
 Для локальных `freehand-acp`, `freehand-acp-v2` и `freehand-nessy` сборка подключает расширение ACP из пакета приложения. Общие настройки и скрипты запуска не меняются. Тесты: `node --test scripts/*.test.mjs` и `python -B -m unittest discover -s scripts` через Python из окружения Freehand.
 
+### Freehand и Nessy: форк osmawx или Microsoft
+
+Для настроенных локальных лаунчеров с `T3_FREEHAND_ACP_CATALOG` обе записи используют один канал. Однократная подготовка старых лаунчеров: `python3 scripts/connect-global-freehand.py`. После сборки T3 Code Local выберите канал и полностью перезапустите приложение:
+
+```sh
+# Установить или снова включить форк
+python3 "$HOME/Applications/T3 Code Local.app/Contents/Resources/freehand_fork.py" install
+# Вернуться на Microsoft без удаления форка
+python3 "$HOME/Applications/T3 Code Local.app/Contents/Resources/freehand_fork.py" microsoft
+```
+
+Форк: нужны `uv` и авторизованный `gh` (Homebrew или `~/.local/bin`). Проверка в **Settings → Providers** использует [GitHub Releases](https://github.com/osmawx/FreeHand/releases), включая preview с тегами `osmawx-X.Y.Z.N` и wheel с SHA-256. Пример версии в T3: `v0.1.5-osmawx.2`. При включённых проверках **Update now** становится доступна для более новой сборки. Обновление общее для обоих провайдеров; новые процессы получают новую версию. Если GitHub недоступен, установленная версия продолжает работать. Проверка вручную: `python3 scripts/freehand_fork.py latest`, обновление: `python3 scripts/freehand_fork.py update`.
+
+Окружения находятся в `~/.local/share/bb-freehand/osmawx/`. Установщик меняет `current` только после проверки SHA-256 и импорта `context_compact`. Глобальный CLI, подключения, каталог Nessy и истории чатов не заменяются.
+
+### Microsoft: глобальное обновление Freehand
+
+В **Settings → Providers → Freehand** (или **Freehand Nessy**) появится **Update now**, если на PyPI есть более новая стабильная версия и в T3 включена проверка обновлений провайдеров. Кнопка запускает `uv tool upgrade freehand-ai`: обновляется тот же пакет, что запускается как `freehand` в терминале, а не копия внутри T3. Оба провайдера используют этот пакет начиная с версии 0.1.5.
+
+Для существующих лаунчеров один раз выполните `python3 scripts/connect-global-freehand.py`. Скрипт сохраняет их каталог моделей, аргументы и настройки; распознаёт только известный формат лаунчеров. Нужна глобальная установка `uv tool install freehand-ai` без жёсткой привязки к версии. Другие способы установки этот обновлятор не меняет.
+
 ## Релизы форка `osmawx/t3code`
 
-Скачайте ZIP из [GitHub Releases](https://github.com/osmawx/t3code/releases/latest), смонтируйте образ и перенесите `T3 Code Local.app` в «Программы». Сборка для **macOS на Apple Silicon**, с подписью ad hoc, без нотариализации Apple. При первом запуске macOS может показать предупреждение — откройте через **Системные настройки → Конфиденциальность и безопасность → Всё равно открыть**.
+Скачайте DMG из [GitHub Releases](https://github.com/osmawx/t3code/releases/latest), смонтируйте образ и перенесите `T3 Code Local.app` в «Программы». Сборка для **macOS на Apple Silicon**, с подписью ad hoc, без нотариализации Apple. При первом запуске macOS может показать предупреждение — откройте через **Системные настройки → Конфиденциальность и безопасность → Всё равно открыть**.
 
 Приложение само проверяет новые стабильные релизы форка, скачивает DMG, монтирует образ и проверяет подпись нового пакета и предлагает **перезапуститься с установкой**. Установка происходит автоматически после перезапуска: приложение заменяет себя новым пакетом и снова открывается. Если вручную ставить не хочется, нажмите «Later» — обновление предложат снова при следующем запуске.
 
-Для выпуска новой версии: **Actions → Release T3 Code Local for macOS → Run workflow**, ветка `local`. Укажите новую версию без `v`, например `1.0.1`. Сертификат и секреты Apple не нужны. Workflow проверяет хеш оригинальной сборки 0.1.15, собирает и тестирует пакет, загружает DMG в черновик и затем публикует релиз как Latest.
+Для выпуска новой версии: **Actions → Release T3 Code Local for macOS → Run workflow**, ветка `osmaw`. Укажите новую версию без `v`, например `1.0.1`. Сертификат и секреты Apple не нужны. Workflow проверяет хеш оригинальной сборки 0.1.15, собирает и тестирует пакет, загружает DMG в черновик и затем публикует релиз как Latest.

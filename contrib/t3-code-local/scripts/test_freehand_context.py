@@ -19,6 +19,12 @@ class ContextTests(unittest.TestCase):
         self.updates = []
         self.conv = ContextConversation(self.ctl, Mock(), lambda msg: self.updates.append(msg['params']['update']))
 
+    def test_acp_fork_version_is_only_reported_when_selected(self):
+        for selected in ('0.1.5-osmawx.2', ''):
+            with patch.dict(os.environ, T3_FREEHAND_VERSION=selected):
+                info = ContextServer(Mock()).dispatch('initialize', {'protocolVersion': 1}, 1)['agentInfo']
+                self.assertEqual(info['version'], selected or acp.__version__)
+
     def test_nessy_gpt_excludes_thinking_toggle_only(self):
         from freehand_context import NessyChat
         extra = {'enable_thinking': True, 'temperature': 0.4}

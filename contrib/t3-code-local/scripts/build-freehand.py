@@ -150,6 +150,49 @@ if(l.freehandSuggestions){
 yield*followPrompt(se,e=>Te===void 0?sendPromptWhenIdle(se,()=>Ht.prompt({prompt:p.prompt,...predictionMeta?{_meta:predictionMeta}:{}},we),e)''')
 
 
+def patch_freehand_updates(runtime):
+    for old, new in (
+        ('re=wde(x).pipe(Sf(AcpRegistryCatalog,o),',
+         're=wde(x).pipe(J(snapshot=>freehandInstalledSnapshot(v,snapshot)),Sf(AcpRegistryCatalog,o),'),
+        ('resolveMaintenance:()=>Q(Sde),getSettings:fe.getSettings',
+         'resolveMaintenance:()=>Q(freehandMaintenance(v)),getSettings:fe.getSettings'),
+        ('function*({snapshot:t,getSnapshot:n,publishSnapshot:r}){let i=t;',
+         'function*({settings,snapshot:t,getSnapshot:n,publishSnapshot:r}){let i=t;'
+         'const maintenance=freehandMaintenance(v);'
+         'if(maintenance!==Sde&&i.installed){'
+         'i=yield*freehandVersionAdvisory(i,maintenance,settings);yield*r(i);'
+         'const publish=r; r=snapshot=>publish({...snapshot,installedVersion:i.installedVersion,versionAdvisory:i.versionAdvisory});}'),
+        ('if (bridge) return {distribution:`local`,spawn:{...bridge,cwd:t,env:a,shell:false}};',
+         """if (bridge) {
+  const tool = freehandUpdateTool(e, o);
+  const global = tool && freehandGlobalLaunch(tool, bridge, a, yield*$f(()=>readFreehandVersion(tool)));
+  return {distribution:`local`,spawn:{...bridge,cwd:t,env:a,...global,shell:false}};
+}"""),
+    ):
+        runtime = replace_once(runtime, old, new)
+    return runtime + """
+import {br as freehandVersionAdvisory} from './WorkflowStore-DVF8thJe.mjs';
+import {freehandTool, readFreehandVersion, freehandGlobalLaunch, freehandReleaseUrl, latestFreehandVersion} from './freehand-update.mjs';
+function freehandUpdateTool(settings, path = settings.commandPath) {
+  if (settings.enabled === false || settings.source !== 'local' || !isFreehandLauncher(path)) return;
+  try {
+    if (!readFreehandLauncher(path, 'utf8').includes('T3_FREEHAND_ACP_CATALOG') ||
+        !freehandContextLaunch(path, settings.commandArgs)) return;
+  } catch { return; }
+  return freehandTool(process.env, undefined, freehandFilePath(new URL('../../../../freehand_fork.py', import.meta.url)));
+}
+function freehandMaintenance(settings) {
+  const tool = freehandUpdateTool(settings);
+  return tool ? {...Sde, update:tool.update, latestVersion:null, latestVersionCacheKey:tool.releaseUrl ?? freehandReleaseUrl,
+    compareVersions:tool.compareVersions, lookupLatestVersion:$f(()=>tool.latest ? tool.latest() : latestFreehandVersion()), requireVerifiedLatestVersion:true} : Sde;
+}
+function freehandInstalledSnapshot(settings, snapshot) {
+  const tool = snapshot.installed && freehandUpdateTool(settings);
+  return tool ? $f(async()=>({...snapshot,installedVersion:await readFreehandVersion(tool)})) : Q(snapshot);
+}
+"""
+
+
 def patch_thread_context(files):
     # Carry the optional ACP metadata through both copies of the provider-thread schema.
     for name, anchor, field in (
@@ -328,6 +371,12 @@ function freehandContextLaunch(path, args) {
   return {command:python,args:['-I',script,path,...args]};
 }
 '''
+    files[name] = patch_freehand_updates(files[name])
+    name = 'main-BhaM5q58.js'
+    files[name] = replace_once(files[name], 'function $V(e){return Nl[e.driver]??e.driver}',
+                               'function $V(e){return e.driver===`acpRegistry`&&'
+                               '[`uv tool upgrade freehand-ai`,`Update osmawx/FreeHand`].includes(e.versionAdvisory?.updateCommand)'
+                               '?`Freehand`:Nl[e.driver]??e.driver}')
     name = 'main.cjs'
     files[name] = replace_once(files[name], 'disabledByEnv: config.disableAutoUpdate,', 'disabledByEnv: true,')
     if version is not None:
@@ -376,7 +425,7 @@ def rebuild(archive, output, *, version=None):
                 files[name] = src.read(entry['size']).decode()
         patched = patch(files, version=version)
         dist = tree['files']['apps']['files']['server']['files']['dist']['files']
-        for name in ('freehand-usage.mjs', 'saved-context.mjs'):
+        for name in ('freehand-usage.mjs', 'saved-context.mjs', 'freehand-update.mjs'):
             dist[name] = {'offset': '0', 'size': 0}
             packed.append((name, dist[name]))
             patched[name] = Path(__file__).with_name(name).read_text()
@@ -520,7 +569,8 @@ def build(original, destination, init_signing=False, *, adhoc=False, version=Non
         updated = archive.with_suffix('.new')
         integrity = rebuild(archive, updated, version=version)
         updated.replace(archive)
-        shutil.copyfile(Path(__file__).with_name('freehand_context.py'), archive.parent / 'freehand_context.py')
+        for script in ('freehand_context.py', 'freehand_fork.py'):
+            shutil.copyfile(Path(__file__).with_name(script), archive.parent / script)
         plist = contents / 'Info.plist'
         info = plistlib.loads(plist.read_bytes())
         # Electron resolves its signed helper executables by the original CFBundleName.

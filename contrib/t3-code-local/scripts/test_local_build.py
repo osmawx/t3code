@@ -15,6 +15,27 @@ spec.loader.exec_module(builder)
 
 class LocalTest(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('T3_LOCAL_APP'), 'requires an assembled macOS app')
+    def test_update_confirmation_names_freehand(self):
+        archive = Path(os.environ['T3_LOCAL_APP']) / 'Contents/Resources/app.asar'
+        with archive.open('rb') as src:
+            _, size, _, length = struct.unpack('<4I', src.read(16))
+            entry = json.loads(src.read(length))
+            for name in 'apps/server/dist/client/assets/main-BhaM5q58.js'.split('/'):
+                entry = entry['files'][name]
+            src.seek(8 + size + int(entry['offset']))
+            client = src.read(entry['size']).decode()
+        start = client.index('function $V(')
+        formatter = client[start:client.index('function eH(', start)]
+        subprocess.run(['node', '--input-type=module'], input=formatter + """
+import assert from 'node:assert/strict';
+const Nl = {acpRegistry:'ACP Registry', codex:'Codex'};
+assert.equal($V({driver:'acpRegistry',versionAdvisory:{updateCommand:'uv tool upgrade freehand-ai'}}), 'Freehand');
+assert.equal($V({driver:'acpRegistry',versionAdvisory:{updateCommand:'Update osmawx/FreeHand'}}), 'Freehand');
+assert.equal($V({driver:'acpRegistry'}), 'ACP Registry');
+assert.equal($V({driver:'codex'}), 'Codex');
+""", text=True, check=True)
+
+    @unittest.skipUnless(os.environ.get('T3_LOCAL_APP'), 'requires an assembled macOS app')
     def test_native_icon_appearances(self):
         contents = Path(os.environ['T3_LOCAL_APP']) / 'Contents'
         info = plistlib.loads((contents / 'Info.plist').read_bytes())
@@ -46,7 +67,8 @@ class LocalTest(unittest.TestCase):
                 entry = entry['files'][name]
             src.seek(8 + size + int(entry['offset']))
             runtime = src.read(entry['size']).decode()
-        launch = runtime[runtime.index('function isFreehandLauncher('):]
+        launch = runtime[runtime.index('function isFreehandLauncher('):].split(
+            'import {br as freehandVersionAdvisory}', 1)[0]
         subprocess.run(['node', '--input-type=module', '-e', launch + r'''
 import assert from 'node:assert/strict';
 const readFreehandLauncher = () => '#!/env/bin/python\nacp.run()';

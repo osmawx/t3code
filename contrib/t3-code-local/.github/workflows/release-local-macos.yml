@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.repository == 'osmawx/t3code' && github.ref == 'refs/heads/local'
+    if: github.repository == 'osmawx/t3code' && github.ref == 'refs/heads/osmaw'
     runs-on: macos-15-arm64
     timeout-minutes: 50
     defaults:
@@ -64,7 +64,7 @@ jobs:
           app="$RUNNER_TEMP/T3 Code Local.app"
           python3 scripts/build-freehand.py --original "$RUNNER_TEMP/upstream/T3 Code (Beta).app" \
             --output "$app" --adhoc --release-version "$VERSION"
-          T3_LOCAL_APP="$app" python3 -B -m unittest discover -s scripts -p test_local_build.py
+          T3_ORIGINAL_APP="$RUNNER_TEMP/upstream/T3 Code (Beta).app" T3_LOCAL_APP="$app" python3 -B -m unittest discover -s scripts -p test_local_build.py
           node --test scripts/*.test.mjs scripts/*.test.cjs
           stage="$RUNNER_TEMP/dmg"
           mkdir -p "$stage"
