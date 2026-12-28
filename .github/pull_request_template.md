@@ -17,9 +17,13 @@ explain why those changes are needed for the same fix. Split independent fixes. 
 
 ## Scope
 
-<!-- We accept bug fixes, not features. Link the issue that shows the bug. For a
+<!-- For upstream contributions, we accept bug fixes, not features. Link the related issue. For a
 small fix of an obvious bug, say why it needs no issue. If a maintainer asked for
 this PR, link the request. -->
+
+## Compatibility
+
+<!-- Note any migration, settings, installation or release impact. Delete if none. -->
 
 ## Verification
 
@@ -34,3 +38,6 @@ when motion, timing, transitions, or interaction details are needed to demonstra
 the change. Upload evidence to GitHub and embed or link it here. Never commit PR-only assets. -->
 
 <!-- If you used an agent, end with the model and harness that did the work. -->
+
+- [ ] Reviewed the diff against the intended base.
+- [ ] Ran relevant checks and documented anything not verified.

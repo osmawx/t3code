@@ -1,0 +1,39 @@
+name: Fork checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [osmaw]
+
+permissions:
+  contents: read
+
+jobs:
+  check-rules:
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Check branch, title and commits
+        env:
+          MR_SOURCE_BRANCH: ${{ github.head_ref }}
+          MR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 dev/check-mr-rules.py
+
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+      - run: bash dev/check.sh
