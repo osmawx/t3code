@@ -1,4 +1,4 @@
-name: Release T3 Code Local for macOS
+name: Release T3 Osmaw for macOS
 on:
   workflow_dispatch:
     inputs:
@@ -28,6 +28,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Validate release version
         run: |
           git ls-remote --tags origin > "$RUNNER_TEMP/tags"
@@ -56,26 +59,26 @@ jobs:
           test "$(uname -m)" = arm64
           cd "$RUNNER_TEMP"
           curl --fail --location --retry 3 --output upstream.zip \
-            https://github.com/pingdotgg/t3code/releases/download/v0.1.15/T3-Code-0.1.15-arm64.zip
-          echo '83b4e65eb974471d5464f403319ec44b768eaa4943cdfd778e8c90b8c1cceaa9  upstream.zip' | shasum -a 256 -c -
+            https://github.com/pingdotgg/t3code/releases/download/v0.1.18/T3-Code-0.1.18-arm64.zip
+          echo '6258ec9b50e7e7cff76aabff9ac3cc2213391f757f06f541cd3331b7b860142d  upstream.zip' | shasum -a 256 -c -
           ditto -x -k upstream.zip upstream
       - name: Build and package (ad hoc)
         run: |
-          app="$RUNNER_TEMP/T3 Code Local.app"
+          app="$RUNNER_TEMP/T3 Osmaw.app"
           python3 scripts/build-freehand.py --original "$RUNNER_TEMP/upstream/T3 Code (Beta).app" \
-            --output "$app" --adhoc --release-version "$VERSION"
-          T3_ORIGINAL_APP="$RUNNER_TEMP/upstream/T3 Code (Beta).app" T3_LOCAL_APP="$app" python3 -B -m unittest discover -s scripts -p test_local_build.py
+            --output "$app" --osmaw --adhoc --release-version "$VERSION"
+          T3_OSMAW_APP="$app" python3 -B -m unittest discover -s scripts -p test_osmaw.py
           node --test scripts/*.test.mjs scripts/*.test.cjs
           stage="$RUNNER_TEMP/dmg"
           mkdir -p "$stage"
-          ditto "$app" "$stage/T3 Code Local.app"
+          ditto "$app" "$stage/T3 Osmaw.app"
           ln -s /Applications "$stage/Applications"
-          hdiutil create -volname "T3 Code Local" -srcfolder "$stage" -ov -format UDZO \
+          hdiutil create -volname "T3 Osmaw" -srcfolder "$stage" -ov -format UDZO \
             "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg"
       - name: Publish stable release
         run: |
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
-            --title "T3 Code Local $VERSION" --notes 'macOS Apple Silicon disk image; ad hoc signed, not notarized. The app downloads and installs new releases automatically.'
+            --title "T3 Osmaw $VERSION" --notes 'macOS Apple Silicon disk image; ad hoc signed, not notarized. The app downloads and installs new releases automatically.'
           gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
             "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg"
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest

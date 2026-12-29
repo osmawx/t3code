@@ -3,10 +3,16 @@ import json
 import os
 import re
 import runpy
+import sqlite3
+import ssl
 import sys
 import threading
+import time
 import uuid
+from contextlib import closing
 from types import SimpleNamespace
+from urllib import error as urlerror, request
+from urllib.parse import urlsplit
 
 from freehand import acp, session
 from freehand.runtime import compaction, providers
@@ -37,6 +43,217 @@ class NessyChat(providers.Chat):
         if template:
             body['chat_template_kwargs'] = template
         return body
+
+
+
+class AutoResponses(providers.Responses):
+    def send(self, agent, token, kind):
+        if not auto_api_base(agent.cfg):
+            return super().send(agent, token, kind)
+        original, streamed = agent._on_stream, False
+
+        def listen(event, data):
+            nonlocal streamed
+            if event == 'response.output_text.delta' and data.get('delta'):
+                streamed = True
+            original(event, data)
+
+        agent._on_stream = listen
+        try:
+            response = super().send(agent, token, kind)
+        finally:
+            agent._on_stream = original
+        if not streamed:
+            _, _, text = self.digest(response, False)
+            if text:
+                original('response.output_text.delta', {'delta': text})
+        return response
+
+
+PROBE_NAME = 't3_check'
+PROBE_RESULT = 'T3_COMPAT_OK'
+
+
+class AutoRouteError(Exception):
+    pass
+
+
+class ProbeNoRedirect(request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def auto_api_base(cfg):
+    if (os.environ.get('T3_AUTO_API', os.environ.get('T3_FREEHAND_AUTO_API')) != '1' or cfg.get('auth') != 'api_key'
+            or cfg.get('provider') not in (providers.CHAT, providers.RESPONSES)):
+        return None
+    base = str(cfg.get('api_base') or '').strip().rstrip('/')
+    try:
+        url = urlsplit(base)
+        if url.scheme == 'https' and url.hostname and not (url.username or url.password or url.query or url.fragment):
+            return base
+    except ValueError:
+        pass
+    return None
+
+
+def route_key(cfg, base):
+    extra = cfg.get('request_extra') or {}
+    return (base, providers.deployment(cfg['model'], cfg.get('accounts')), cfg.get('reasoning_effort'),
+            cfg.get('api_key_env'), bool(cfg.get('stream', True)),
+            str(extra.get('reasoning_effort')), str(extra.get('enable_thinking')))
+
+
+def route_incompatible(summary):
+    text = summary.lower()
+    return ('http 400' in text and 'reasoning_effort' in text and 'tools' in text
+            and ('conflict' in text or 'not supported' in text))
+
+
+def probe_route(provider, cfg, token):
+    """Check a synthetic tool round trip. Never send user history or tools."""
+    try:
+        import truststore
+    except ImportError:
+        context = ssl.create_default_context()
+    else:
+        context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    opener = request.build_opener(ProbeNoRedirect(), request.HTTPSHandler(context=context))
+    responses = provider == providers.RESPONSES
+    path = 'responses' if responses else 'chat/completions'
+    marker = {'role': 'user', 'content': 'Call t3_check once. After receiving its result, reply with exactly that result.'}
+    function = {'name': PROBE_NAME, 'description': 'Return a fixed compatibility marker.', 'strict': True,
+                'parameters': {'type': 'object', 'properties': {}, 'additionalProperties': False}}
+    choice = {'name': PROBE_NAME}
+    effort = cfg.get('reasoning_effort')
+    base = auto_api_base(cfg)
+    common = {'model': providers.deployment(cfg['model'], cfg.get('accounts')),
+              'stream': bool(cfg.get('stream', True))}
+    if responses:
+        common.update(tools=[{'type': 'function', **function}], store=False,
+                      include=['reasoning.encrypted_content'], max_output_tokens=512)
+        common['reasoning'] = {'effort': effort or 'medium'}
+        field = 'input'
+    else:
+        common.update(tools=[{'type': 'function', 'function': function}])
+        # Match the real Chat adapter's reasoning parameters, including the TGPT mapping.
+        extra = {k: v for k, v in (cfg.get('request_extra') or {}).items()
+                 if k in ('reasoning_effort', 'enable_thinking')}
+        agent = SimpleNamespace(cfg={**cfg, 'request_extra': extra, 'max_output_tokens': 512},
+                                prompt='', items=[], tools=[])
+        params = NessyChat().body(agent)
+        common.update((k, v) for k, v in params.items() if k in (
+            'reasoning_effort', 'reasoning', 'chat_template_kwargs', 'max_tokens', 'max_completion_tokens', 'stream_options'))
+        field, choice = 'messages', {'function': choice}
+
+    def send(items, tool_choice):
+        payload = {**common, field: items, 'tool_choice': tool_choice}
+        req = request.Request(f'{base}/{path}', json.dumps(payload).encode(),
+                              {'Content-Type': 'application/json', 'Authorization': f'Bearer {token}'})
+        try:
+            with opener.open(req, timeout=8) as response:
+                if 'text/event-stream' in response.headers.get('Content-Type', ''):
+                    if responses:
+                        return providers.read_stream(response)
+                    parsed = NessyChat().read_stream(response, SimpleNamespace(_on_stream=lambda *_: None))
+                    return {'choices': [{'message': parsed['output']}]} if parsed['status'] == 'completed' else {}
+                return json.load(response)
+        except urlerror.HTTPError as error:
+            if error.code in (400, 404, 405, 422, 501):
+                return {}
+            raise
+
+    first = send([marker], {'type': 'function', **choice})
+    if responses:
+        output = first.get('output', [])
+        calls = [x for x in output if x.get('type') == 'function_call' and x.get('name') == PROBE_NAME]
+        if len(calls) != 1 or not calls[0].get('call_id'):
+            return False
+        result = {'type': 'function_call_output', 'call_id': calls[0]['call_id'], 'output': PROBE_RESULT}
+        final = send([marker, *output, result], 'none')
+        return any(c.get('text', '').strip() == PROBE_RESULT for x in final.get('output', [])
+                   if x.get('type') == 'message' for c in x.get('content', []) if c.get('type') == 'output_text')
+
+    choices = first.get('choices', [])
+    assistant = choices[0].get('message', {}) if choices else {}
+    calls = assistant.get('tool_calls') or []
+    if len(calls) != 1 or calls[0].get('function', {}).get('name') != PROBE_NAME or not calls[0].get('id'):
+        return False
+    result = {'role': 'tool', 'tool_call_id': calls[0]['id'], 'content': PROBE_RESULT}
+    choices = send([marker, {**assistant, 'content': assistant.get('content') or ''}, result], 'none').get('choices', [])
+    return bool(choices and (choices[0].get('message', {}).get('content') or '').strip() == PROBE_RESULT)
+
+
+
+class AutoRouteCache:
+    """Share successful probes across ACP processes without saving request data."""
+
+    TTL = 7 * 24 * 60 * 60
+
+    def __init__(self, path=None):
+        self.path = path
+
+    def connect(self):
+        path = self.path if self.path is not None else session.sessions_dir().parent / 't3-auto-api-routes-v1.sqlite3'
+        return closing(sqlite3.connect(path, timeout=0.5))
+
+    def get(self, key):
+        try:
+            with self.connect() as db:
+                row = db.execute('SELECT provider FROM routes WHERE scope = ? AND expires > ?',
+                                 (json.dumps(key), time.time())).fetchone()
+                if row and row[0] in (providers.CHAT, providers.RESPONSES):
+                    return row[0]
+        except sqlite3.Error:
+            pass  # A missing or unreadable cache must not prevent a probe.
+
+    def __setitem__(self, key, provider):
+        try:
+            with self.connect() as db, db:
+                now = time.time()
+                db.execute('CREATE TABLE IF NOT EXISTS routes (scope TEXT PRIMARY KEY, provider TEXT, expires REAL)')
+                db.execute('DELETE FROM routes WHERE expires <= ?', (now,))
+                db.execute('INSERT OR REPLACE INTO routes VALUES (?, ?, ?)',
+                           (json.dumps(key), provider, now + self.TTL))
+        except sqlite3.Error:
+            pass
+
+    def discard(self, key, provider):
+        try:
+            with self.connect() as db, db:
+                db.execute('DELETE FROM routes WHERE scope = ? AND provider = ?', (json.dumps(key), provider))
+        except sqlite3.Error:
+            pass
+
+
+def select_api_route(agent, routes):
+    cfg = agent.cfg
+    base = auto_api_base(cfg)
+    if not base:
+        return
+    model = cfg['model']
+    effort = cfg.get('reasoning_effort')
+    # Responses is preferable for reasoning + tools; ordinary turns prefer Chat.
+    options = (providers.RESPONSES, providers.CHAT) if effort not in (None, '', 'none', 'off') else (
+        providers.CHAT, providers.RESPONSES)
+    cache_key = route_key(cfg, base)
+    provider = routes.get(cache_key)
+    if provider is None:
+        token = providers.api_key(providers.key_env(cfg, agent.provider))
+        if not token:
+            return  # Keep the normal sign-in hint.
+        try:
+            provider = next((p for p in options if probe_route(p, cfg, token)), None)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, providers.StreamFailure,
+                providers.StreamInterrupted) as error:
+            raise AutoRouteError('Автовыбор API: не удалось проверить совместимость модели с инструментами. Повторите позже.') from error
+        if provider is None:
+            raise AutoRouteError('Автовыбор API: ни Chat Completions, ни Responses не прошли проверку с инструментами и выбранным уровнем рассуждения.')
+        routes[cache_key] = provider
+    if agent.provider.name != provider:
+        agent.switch_api(model, provider)
+        return True
+    return False
 
 
 def nessy_error(summary):
@@ -134,6 +351,7 @@ def context_details(agent):
 
 
 class ContextConversation(acp.Conversation):
+    api_routes = AutoRouteCache()
     def __init__(self, *args):
         super().__init__(*args)
         self.error_hint = None
@@ -183,8 +401,14 @@ class ContextConversation(acp.Conversation):
                 self.thought_part = 'ended'
             elif kind in ('tool_start', 'turn_end', 'retry', 'transport_fallback') or (kind == 'text' and event.get('delta')):
                 self.thought_part = None
-        if self.active and kind == 'turn_end' and self.ctl.agent.cfg.get('connection_id') == 'nessy':
-            self.error_hint = nessy_error(event.get('summary') or '') if event['status'] == 'error' else None
+        if self.active and kind == 'turn_end' and event['status'] == 'error':
+            agent = self.ctl.agent
+            summary = event.get('summary') or ''
+            if (base := auto_api_base(agent.cfg)) and route_incompatible(summary):
+                self.api_routes.discard(route_key(agent.cfg, base), agent.provider.name)
+                self.error_hint = 'Автовыбор API: сервер изменил совместимость. Следующий запрос проверит маршрут заново.'
+            elif agent.cfg.get('connection_id') == 'nessy':
+                self.error_hint = nessy_error(summary)
         super().event(event)
         if self.active and kind in ('tool_start', 'turn_end', 'compaction', 'model_call'):
             self.usage()
@@ -198,6 +422,12 @@ class ContextConversation(acp.Conversation):
             self.suggestion_reply = '' if suggestion else None
         if not (isinstance(blocks, list) and len(blocks) == 1 and isinstance(blocks[0], dict)
                 and blocks[0].get('type') == 'text' and str(blocks[0].get('text')).strip() == '/compact'):
+            try:
+                if select_api_route(self.ctl.agent, self.api_routes):
+                    session._atomic_write_json(self.ctl.dir / 'config.json', self.ctl.agent.cfg)
+            except AutoRouteError as error:
+                raise acp.RpcError(-32603, str(error)) from None
+
             def complete(request_id, reply):
                 if self.error_hint and 'error' in reply:
                     reply['error']['message'] = self.error_hint
@@ -269,6 +499,6 @@ if __name__ == '__main__':
     acp.Conversation = ContextConversation
     acp.Server = ContextServer
     sys.argv.pop(0)
-    if sys.argv[0].endswith('/freehand-nessy'):
-        providers.PROVIDERS[providers.CHAT] = NessyChat
+    providers.PROVIDERS[providers.CHAT] = NessyChat
+    providers.PROVIDERS[providers.RESPONSES] = AutoResponses
     runpy.run_path(sys.argv[0], run_name='__main__')

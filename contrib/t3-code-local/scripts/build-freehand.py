@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build T3 Code Local from the exact T3 Code 0.1.15 macOS bundle."""
+"""Build T3 Code Local from an exact upstream macOS bundle."""
 import argparse
 import ctypes
 import hashlib
@@ -15,6 +15,7 @@ import tempfile
 
 ORIGINAL = Path('/Applications/T3 Code (Beta).app')
 HEADER_HASH = '0b8ce2fac3e63dd52f15275e63c377b6afb3bc61dc14425de66f032ce4b8cdde'
+PREVIEW_HEADER_HASH = '3483021d200a7bc3077215c9d6555301737eadfc9f0ce710cc490811d2f67d22'
 PROVIDERS = '`claude`,`codex`,`grok`,`cursor`,`opencode`,`antigravity`,`pi`,`muse`'
 
 
@@ -349,7 +350,17 @@ function T3ChatContext(props) { return chatContextBar($, Si(), wS, props); }
 const bridge = freehandContextLaunch(o, e.commandArgs);
 if (bridge) return {distribution:`local`,spawn:{...bridge,cwd:t,env:a,shell:false}};
 let s=i.parse(o).root;return{distribution:`local`,spawn:{command:''')
-    files[name] += r'''
+    files[name] += FREEHAND_LAUNCH
+    files[name] = patch_freehand_updates(files[name])
+    name = 'main-BhaM5q58.js'
+    files[name] = replace_once(files[name], 'function $V(e){return Nl[e.driver]??e.driver}',
+                               'function $V(e){return e.driver===`acpRegistry`&&'
+                               '[`uv tool upgrade freehand-ai`,`Update osmawx/FreeHand`].includes(e.versionAdvisory?.updateCommand)'
+                               '?`Freehand`:Nl[e.driver]??e.driver}')
+    return patch_desktop(files, version=version)
+
+
+FREEHAND_LAUNCH = r'''
 import {readFileSync as readFreehandLauncher} from 'node:fs';
 import {fileURLToPath as freehandFilePath} from 'node:url';
 function isFreehandLauncher(path) { return /\/freehand-(?:acp(?:-v2)?|nessy)$/.test(path); }
@@ -371,18 +382,15 @@ function freehandContextLaunch(path, args) {
   return {command:python,args:['-I',script,path,...args]};
 }
 '''
-    files[name] = patch_freehand_updates(files[name])
-    name = 'main-BhaM5q58.js'
-    files[name] = replace_once(files[name], 'function $V(e){return Nl[e.driver]??e.driver}',
-                               'function $V(e){return e.driver===`acpRegistry`&&'
-                               '[`uv tool upgrade freehand-ai`,`Update osmawx/FreeHand`].includes(e.versionAdvisory?.updateCommand)'
-                               '?`Freehand`:Nl[e.driver]??e.driver}')
+
+
+def patch_desktop(files, *, version=None, name_label='T3 Code Local'):
     name = 'main.cjs'
     files[name] = replace_once(files[name], 'disabledByEnv: config.disableAutoUpdate,', 'disabledByEnv: true,')
     if version is not None:
         patch_release(files, version)
     files[name] = replace_once(files[name], 'displayName: `${APP_BASE_NAME} (${stageLabel})`',
-                               'displayName: "T3 Code Local"')
+                               'displayName: ' + json.dumps(name_label))
     files[name] = replace_once(files[name], 'electronApp.setName(`${environment.branding.baseName} ${environment.branding.stageLabel}`)',
                                'electronApp.setName(environment.displayName)')
     return files
@@ -392,12 +400,15 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def rebuild(archive, output, *, version=None):
+def rebuild(archive, output, *, version=None, preview=False, osmaw=False):
+    if preview and version is not None and not osmaw:
+        raise ValueError('The 0.1.18 preview cannot be released.')
     with archive.open('rb') as src:
         first, header_size, _, size = struct.unpack('<4I', src.read(16))
         header = src.read(size)
-        if first != 4 or digest(header) != HEADER_HASH:
-            raise ValueError('This builder requires the original T3 Code Beta 0.1.15 bundle.')
+        if first != 4 or digest(header) != (PREVIEW_HEADER_HASH if preview else HEADER_HASH):
+            expected = '0.1.18' if preview else '0.1.15'
+            raise ValueError(f'This build requires the original T3 Code Beta {expected} bundle.')
         tree = json.loads(header)
         base = 8 + header_size
 
@@ -415,6 +426,9 @@ def rebuild(archive, output, *, version=None):
                   'getDiffFileInput-BSYf5nlf.js', 'ThreadTerminalDrawer-CnEFLGHS.js',
                   'ThreadRouteView-D9vnULoe.js', 'diffRendering-iPGVJzTB.css', 'runtimeLayer-C_f5DgFI.mjs',
                   'ReadOnlyThreadTimeline-CiBrpDmJ.js', 'ChatMarkdown-DeMNfQ00.js', 'model-BxAJ8pVx.mjs'}
+        if preview:
+            from patch_preview import PREVIEW_FILES
+            wanted = set(PREVIEW_FILES)
         if version is not None:
             wanted.add('package.json')
         files = {}
@@ -423,7 +437,13 @@ def rebuild(archive, output, *, version=None):
             if name in wanted and (name != 'package.json' or entry is tree['files']['package.json']):
                 src.seek(base + int(entry['offset']))
                 files[name] = src.read(entry['size']).decode()
-        patched = patch(files, version=version)
+        if preview:
+            from patch_preview import patch_preview
+            patched = patch_preview(files, replace_once, FREEHAND_LAUNCH, patch_desktop, osmaw=osmaw)
+            if osmaw:
+                patch_release(patched, version)
+        else:
+            patched = patch(files, version=version)
         dist = tree['files']['apps']['files']['server']['files']['dist']['files']
         for name in ('freehand-usage.mjs', 'saved-context.mjs', 'freehand-update.mjs'):
             dist[name] = {'offset': '0', 'size': 0}
@@ -550,7 +570,11 @@ def build_icon(resources, info, staging):
     info.update(CFBundleIconName=icon['CFBundleIconName'], CFBundleIconFile=icon['CFBundleIconFile'])
 
 
-def build(original, destination, init_signing=False, *, adhoc=False, version=None):
+def build(original, destination, init_signing=False, *, adhoc=False, version=None, preview=False, osmaw=False):
+    if osmaw and (not preview or not version):
+        raise ValueError("T3 Osmaw requires the pinned 0.1.18 base and a release version")
+    if preview and (not adhoc or (version is not None and not osmaw)):
+        raise ValueError('The 0.1.18 preview requires ad hoc signing and no release version.')
     if adhoc and init_signing:
         raise ValueError('Ad hoc signing does not use a signing identity')
     if version is not None:
@@ -558,6 +582,8 @@ def build(original, destination, init_signing=False, *, adhoc=False, version=Non
         if not adhoc or init_signing:
             raise ValueError('Fork releases use ad hoc signing; pass --adhoc.')
     bundle_id = FORK_BUNDLE_ID if version else ADHOC_BUNDLE_ID if adhoc else BUNDLE_ID
+    if preview and not osmaw:
+        bundle_id = ADHOC_BUNDLE_ID + '.preview'
     destination.parent.mkdir(parents=True, exist_ok=True)
     if destination.resolve() == original.resolve() or destination.suffix != '.app':
         raise FileExistsError(destination)
@@ -567,18 +593,20 @@ def build(original, destination, init_signing=False, *, adhoc=False, version=Non
         contents = app / 'Contents'
         archive = contents / 'Resources/app.asar'
         updated = archive.with_suffix('.new')
-        integrity = rebuild(archive, updated, version=version)
+        integrity = rebuild(archive, updated, version=version, preview=preview, osmaw=osmaw)
         updated.replace(archive)
         for script in ('freehand_context.py', 'freehand_fork.py'):
             shutil.copyfile(Path(__file__).with_name(script), archive.parent / script)
         plist = contents / 'Info.plist'
         info = plistlib.loads(plist.read_bytes())
         # Electron resolves its signed helper executables by the original CFBundleName.
-        info.update(CFBundleDisplayName=APP_NAME, CFBundleIdentifier=bundle_id)
+        info.update(CFBundleDisplayName='T3 Osmaw' if osmaw else APP_NAME + (' Preview' if preview else ''),
+                    CFBundleIdentifier=bundle_id)
         if version:
             info.update(CFBundleShortVersionString=version, CFBundleVersion=version)
-            (archive.parent / 'app-update.yml').unlink()
-            shutil.copyfile(Path(__file__).with_name('fork-updates.cjs'), archive.parent / 'fork-updates.cjs')
+            (archive.parent / 'app-update.yml').unlink(missing_ok=True)
+            updater = 'osmaw-updates.cjs' if osmaw else 'fork-updates.cjs'
+            shutil.copyfile(Path(__file__).with_name(updater), archive.parent / 'fork-updates.cjs')
         helper = info['CFBundleName'] + ' Helper'
         if not (contents / 'Frameworks' / (helper + '.app') / 'Contents/MacOS' / helper).is_file():
             raise FileNotFoundError(f'Missing Electron helper: {helper}')
@@ -604,6 +632,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--original', type=Path, default=ORIGINAL)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--preview', action='store_true', help='Try the incomplete 0.1.18 port without updating the installed app')
+    parser.add_argument('--osmaw', action='store_true', help='Build the 0.1.18 T3 Osmaw stable edition')
     parser.add_argument('--release-version', type=release_version)
     signing = parser.add_mutually_exclusive_group()
     signing.add_argument('--init-signing', action='store_true', help='Create a dedicated local signing identity once')
@@ -611,8 +641,10 @@ if __name__ == '__main__':
     args = parser.parse_args()
     default_name = 'T3 Code Local Ad Hoc.app' if args.adhoc else 'T3 Code Local.app'
     output = args.output or Path.home() / 'Applications' / default_name
-    if args.release_version and not args.output:
-        parser.error('Release builds require an explicit --output')
+    if args.osmaw and not args.release_version:
+        parser.error('--osmaw requires --release-version')
+    if (args.release_version or args.preview) and not args.output:
+        parser.error('Release and preview builds require an explicit --output')
     build(args.original.resolve(), output.absolute(), args.init_signing, adhoc=args.adhoc,
-          version=args.release_version)
+          version=args.release_version, preview=args.preview or args.osmaw, osmaw=args.osmaw)
     print(output)
