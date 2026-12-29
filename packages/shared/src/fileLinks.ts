@@ -6,6 +6,7 @@ import {
   isPosixAbsolutePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
+  stripTrailingPathSeparators,
 } from "./path.ts";
 
 const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
@@ -91,10 +92,10 @@ export function formatFilePathPosition(position: FilePathPosition): string {
 
 export function joinPath(base: string, next: string, separator: "/" | "\\"): string {
   if (separator === "\\") {
-    const cleanBase = base.replace(/[\\/]+$/, "");
+    const cleanBase = stripTrailingPathSeparators(base, true);
     return `${cleanBase}\\${next.replaceAll("/", "\\")}`;
   }
-  const cleanBase = base.replace(/\/+$/, "");
+  const cleanBase = stripTrailingPathSeparators(base);
   return `${cleanBase}/${next.replace(/^\/+/, "")}`;
 }
 
@@ -174,7 +175,7 @@ export function resolveMarkdownLinkPath(path: string, baseDir: string): string {
     else segments.pop();
   }
   const trailing = segments.length > 0 && targetSegments.at(-1) === "" ? separator : "";
-  const resolved = `${root.replace(/[\\/]+$/, "")}${separator}${segments.join(separator)}${trailing}`;
+  const resolved = `${stripTrailingPathSeparators(root, true)}${separator}${segments.join(separator)}${trailing}`;
   // On POSIX `\` is a file name character, so `../\host\share` at `/` would read as a network path.
   return isNetworkPath(resolved) === isNetworkPath(baseDir) ? resolved : joined;
 }

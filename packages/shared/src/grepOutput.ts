@@ -17,7 +17,25 @@ const FILE_HEADING = /^File: (.+)$/;
 // OpenCode and Gemini put a space after the colon; ripgrep's `--heading` lines start right after it.
 const NUMBERED_LINE = /^\s*(?:(?:Line |L)(\d+): ?|(\d+):)(.*)$/;
 const CONTEXT_LINE = /^\s*\d+-/;
-const PATH_LINE_TEXT = /^(\S.*?):(\d+):(.*)$/;
+function inlineMatch(line: string) {
+  if (line.length === 0 || /^\s/u.test(line) || /[\r\n\u2028\u2029]/u.test(line)) return null;
+  // A path may contain colons. Find the first separator followed by a line number.
+  let separator = line.indexOf(":", 1);
+  while (separator !== -1) {
+    const next = line.indexOf(":", separator + 1);
+    if (next === -1) return null;
+    const number = line.slice(separator + 1, next);
+    if (/^\d+$/.test(number)) {
+      return {
+        fileName: line.slice(0, separator),
+        line: Number(number),
+        text: line.slice(next + 1),
+      };
+    }
+    separator = next;
+  }
+  return null;
+}
 const COLON_HEADING = /^(\S.*):$/;
 const OPENCODE_NUMBERED_LINE = /^\s+Line \d+:/;
 const RIPGREP_NUMBERED_LINE = /^\d+:/;
@@ -62,14 +80,13 @@ export function parseGrepOutput(
     const nextLine = lines[index + 1] ?? "";
     // `dir/a:12:b.txt:` is both an inline match and an OpenCode heading; an indented `Line N:` next decides.
     const colonHeading = COLON_HEADING.exec(line.trimEnd());
-    const inline =
-      colonHeading && OPENCODE_NUMBERED_LINE.test(nextLine) ? null : PATH_LINE_TEXT.exec(line);
+    const inline = colonHeading && OPENCODE_NUMBERED_LINE.test(nextLine) ? null : inlineMatch(line);
     if (ripgrepFormat !== "inline" && RIPGREP_NUMBERED_LINE.test(nextLine)) {
       // Two inline rows can also look like a bare heading and its numbered match.
       if (
         ripgrepFormat === undefined &&
-        PATH_LINE_TEXT.test(nextLine) &&
-        PATH_LINE_TEXT.test(trimmed)
+        inlineMatch(nextLine) !== null &&
+        inlineMatch(trimmed) !== null
       ) {
         return undefined;
       }
@@ -79,7 +96,7 @@ export function parseGrepOutput(
     }
     if (inline) {
       ripgrepFormat = "inline";
-      matches.push({ fileName: inline[1] ?? "", line: Number(inline[2]), text: inline[3] ?? "" });
+      matches.push(inline);
       continue;
     }
     if (colonHeading) {

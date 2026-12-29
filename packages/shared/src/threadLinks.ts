@@ -91,7 +91,9 @@ function codeSpanLines(markdown: string) {
   let paragraphDepth: number | undefined;
   let start = 0;
   for (const rawLine of markdown.split(/(?<=\n)|(?<=\r)(?!\n)/u)) {
-    const line = rawLine.replace(/[\r\n]+$/u, "");
+    let end = rawLine.length;
+    while (end > 0 && (rawLine[end - 1] === "\r" || rawLine[end - 1] === "\n")) end--;
+    const line = rawLine.slice(0, end);
     let offset = 0;
     let depth = 0;
     let hasList = false;

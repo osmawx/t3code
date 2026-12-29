@@ -9,6 +9,7 @@ import { cn } from "../../lib/utils";
 import { prepareVideoFirstFrame } from "../../lib/videoFirstFrame";
 import { Button } from "../ui/button";
 import { OpenMediaLink } from "./OpenMediaLink";
+import { validateVideoSource } from "./mediaContent";
 import { MediaActions, type MediaActionSource } from "./MediaActions";
 
 interface MediaVideoPlayerProps {
@@ -31,7 +32,7 @@ interface MediaVideoPlayerProps {
 }
 
 export function MediaVideoPlayer({
-  src: latestSrc,
+  src: inputSource,
   label,
   sourceFailed = false,
   unavailableDetail,
@@ -49,6 +50,7 @@ export function MediaVideoPlayer({
   actionsSource,
 }: MediaVideoPlayerProps) {
   const gt = useGT();
+  const latestSrc = validateVideoSource(inputSource);
   const [playbackSource, setPlaybackSource] = useState<{
     src: string;
     revision: string | null;
@@ -60,7 +62,7 @@ export function MediaVideoPlayer({
   const [preloadedSrc, setPreloadedSrc] = useState<string | null>(null);
   const src = playbackSource?.src ?? latestSrc;
   const sourceRevision = playbackSource === null ? revision : playbackSource.revision;
-  const failed = src !== null ? failedSrc === src : sourceFailed;
+  const failed = src !== null ? failedSrc === src : sourceFailed || inputSource !== null;
   const preloaded = preloadedSrc === src || typeof IntersectionObserver === "undefined";
 
   // Re-signing must not reload a loaded source. Changed files load once playback pauses.

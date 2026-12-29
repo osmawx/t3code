@@ -140,7 +140,10 @@ export type ToolGroupSummaryKind =
   | "mixed";
 
 export function normalizeCompactToolLabel(value: string): string {
-  return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
+  return value
+    .trimEnd()
+    .replace(/\s(?:complete|completed)$/i, "")
+    .trim();
 }
 
 function workEntryToolName(

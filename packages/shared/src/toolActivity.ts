@@ -130,8 +130,11 @@ function stripTrailingExitCode(value: string | undefined): string | undefined {
   if (!trimmed) {
     return undefined;
   }
-  const match = /^(?<output>[\s\S]*?)(?:\s*<exited with exit code \d+>)\s*$/iu.exec(trimmed);
-  const output = match?.groups?.output?.trim() ?? trimmed;
+  const marker = trimmed.lastIndexOf("<");
+  const output =
+    marker !== -1 && /^<exited with exit code \d+>$/iu.test(trimmed.slice(marker))
+      ? trimmed.slice(0, marker).trimEnd()
+      : trimmed;
   return output.length > 0 ? output : undefined;
 }
 
@@ -270,7 +273,7 @@ function normalizeEquivalentValue(value: string | undefined): string | undefined
   }
   return trimmed
     .replace(/\s+/gu, " ")
-    .replace(/\s+(?:complete|completed|started)\s*$/iu, "")
+    .replace(/\s(?:complete|completed|started)$/iu, "")
     .trim();
 }
 

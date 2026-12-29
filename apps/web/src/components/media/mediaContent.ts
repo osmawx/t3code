@@ -12,6 +12,20 @@ export function resolveProtocolRelativeMediaUrl(src: string): string {
   return `${protocol}${src}`;
 }
 
+/** Keep same-origin asset paths and only the schemes supported for inline video. */
+export function validateVideoSource(source: string | null): string | null {
+  if (source === null) return null;
+  const value = source.trim();
+  if (value.startsWith("/") && !value.startsWith("//") && !/[\\\t\r\n]/.test(value)) return value;
+  const url = URL.parse(resolveProtocolRelativeMediaUrl(value));
+  if (url === null) return null;
+  if (url.protocol === "http:" || url.protocol === "https:" || url.protocol === "blob:") {
+    return url.href;
+  }
+  if (url.protocol === "data:" && /^video\/[a-z0-9.+-]+[;,]/i.test(url.pathname)) return url.href;
+  return null;
+}
+
 // Data URL escapes are raw bytes, not UTF-8, so `%89` must stay one byte.
 function decodePercentBytes(payload: string) {
   const encoder = new TextEncoder();

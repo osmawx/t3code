@@ -4,7 +4,9 @@ function slugifyLabel(value: string): string {
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "")
+    .split("_")
+    .filter(Boolean)
+    .join("_")
     .slice(0, 48);
 }
 

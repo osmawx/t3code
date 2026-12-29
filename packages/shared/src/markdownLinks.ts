@@ -4,6 +4,7 @@ import {
   isNetworkPath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
+  stripTrailingPathSeparators,
   workspaceRelativeFilePath,
 } from "./path.ts";
 import {
@@ -248,11 +249,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     if (withoutPosition.endsWith("/")) return null;
     const firstSegment = withoutPosition.split("/")[0] ?? withoutPosition;
     if (looksLikeHostname(firstSegment, hasPosition)) return null;
-    const basename =
-      withoutPosition
-        .replace(/[/\\]+$/, "")
-        .split(/[\\/]/)
-        .at(-1) ?? "";
+    const basename = stripTrailingPathSeparators(withoutPosition, true).split(/[\\/]/).at(-1) ?? "";
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
     if (!FILE_EXTENSION_PATTERN.test(basename)) {
       if (!hasPosition) return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;
@@ -343,9 +340,9 @@ export type MarkdownImageSource =
 // A POSIX filename may contain a backslash, so only Windows roots treat it as a separator.
 function joinWorkspacePath(workspaceRoot: string, relativePath: string): string {
   if (!isWindowsAbsolutePath(workspaceRoot)) {
-    return `${workspaceRoot.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`;
+    return `${stripTrailingPathSeparators(workspaceRoot)}/${relativePath.replace(/^\/+/, "")}`;
   }
-  const root = workspaceRoot.replace(/[\\/]+$/, "");
+  const root = stripTrailingPathSeparators(workspaceRoot, true);
   return `${root}\\${relativePath.replace(/[\\/]/g, "\\").replace(/^\\+/, "")}`;
 }
 

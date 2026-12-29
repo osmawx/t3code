@@ -74,6 +74,7 @@ import {
 } from "./thread-outbox-model";
 import { flushThreadOutbox, threadOutboxManager } from "./thread-outbox";
 import { composerDraftEnvironmentId } from "../lib/composerAttachmentUploadQueue";
+import { uuidv4 } from "../lib/uuid";
 
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
 const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";
@@ -760,7 +761,7 @@ function withComposerDraft(
 export { isNewTaskDraftKey, newTaskDraftKey } from "./new-task-draft-key";
 
 function newDraftId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return uuidv4();
 }
 
 export function migrateLegacyNewTaskDraft(

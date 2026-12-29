@@ -191,6 +191,7 @@ export function serveWorker<M extends Methods>(handlers: {
     | Transfer<M[K]["output"]>
     | Promise<M[K]["output"] | Transfer<M[K]["output"]>>;
 }) {
+  const registeredHandlers = new Map(Object.entries(handlers));
   const queue: Request[] = [];
 
   const state: ServerState = { running: false, current: undefined };
@@ -211,12 +212,12 @@ export function serveWorker<M extends Methods>(handlers: {
 
       if (!request) break;
 
-      const handler = handlers[request.method];
+      const handler = registeredHandlers.get(request.method);
       const controller = new AbortController();
 
       state.current = { id: request.id, controller };
 
-      if (!handler) {
+      if (typeof handler !== "function") {
         reply({
           id: request.id,
           ok: false,
