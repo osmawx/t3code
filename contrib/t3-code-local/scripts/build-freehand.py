@@ -429,6 +429,9 @@ def rebuild(archive, output, *, version=None, preview=False, osmaw=False):
         if preview:
             from patch_preview import PREVIEW_FILES
             wanted = set(PREVIEW_FILES)
+        if osmaw:
+            from patch_fork_update_ui import PANEL
+            wanted.add(PANEL)
         if version is not None:
             wanted.add('package.json')
         files = {}
@@ -442,6 +445,8 @@ def rebuild(archive, output, *, version=None, preview=False, osmaw=False):
             patched = patch_preview(files, replace_once, FREEHAND_LAUNCH, patch_desktop, osmaw=osmaw)
             if osmaw:
                 patch_release(patched, version)
+                from patch_fork_update_ui import patch_fork_update_ui
+                patch_fork_update_ui(patched, replace_once, "T3 Osmaw", version)
         else:
             patched = patch(files, version=version)
         dist = tree['files']['apps']['files']['server']['files']['dist']['files']

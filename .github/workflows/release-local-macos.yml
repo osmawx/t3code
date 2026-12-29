@@ -79,6 +79,7 @@ jobs:
         run: |
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
             --title "T3 Osmaw $VERSION" --notes 'macOS Apple Silicon disk image; ad hoc signed, not notarized. The app downloads and installs new releases automatically.'
+          (cd "$RUNNER_TEMP" && shasum -a 256 "T3-Code-Local-$VERSION-arm64.dmg" > SHA256SUMS)
           gh release upload "v$VERSION" --repo "$GITHUB_REPOSITORY" \
-            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg"
+            "$RUNNER_TEMP/T3-Code-Local-$VERSION-arm64.dmg" "$RUNNER_TEMP/SHA256SUMS"
           gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest

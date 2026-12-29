@@ -3,7 +3,8 @@ const { mkdtemp, rm, readFile, writeFile, chmod } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, dirname, basename, resolve } = require('node:path');
 const { spawn } = require('node:child_process');
-const https = require('node:https');
+const { pipeline } = require('node:stream/promises');
+const { Readable } = require('node:stream');
 const { createHash } = require('node:crypto');
 const bundle = 'io.github.osmawx.t3code';
 
@@ -29,44 +30,56 @@ async function checkRelease(current, fetch) {
     redirect: 'error', signal: AbortSignal.timeout(10_000),
   });
   if (response.ok) return availableRelease(await response.json(), current);
+  await response.body?.cancel();
+  if (![403, 429].includes(response.status)) throw new Error(`GitHub returned HTTP ${response.status}`);
+
+  // Shared proxies can exhaust GitHub's unauthenticated API limit. Read the
+  // canonical GitHub release redirect and require the checksum asset for newer builds.
+  const base = `https://github.com/${repo}/releases`;
+  const latest = await fetch(`${base}/latest`, { redirect:'manual', signal:AbortSignal.timeout(10_000) });
+  const url = latest.headers.get('location');
+  await latest.body?.cancel();
+  const start = `${base}/tag/v`;
+  const version = url?.startsWith(start) ? url.slice(start.length) : '';
+  if (latest.status !== 302 || !stable.test(version) || !stable.test(current)) throw new Error('No stable release redirect');
+  const previous = current.split('.').map(Number);
+  if (!(version.split('.').map((part, i) => Number(part) - previous[i]).find(Boolean) > 0)) return;
+  const name = `T3-Code-Local-${version}-arm64.dmg`;
+  const download = `${base}/download/v${version}/${name}`;
+  const sumResponse = await fetchAsset(`${base}/download/v${version}/SHA256SUMS`, fetch, AbortSignal.timeout(15_000));
+  if (Number(sumResponse.headers.get('content-length')) > 4096) throw new Error('Oversize checksum file');
+  const sum = (await sumResponse.text()).trim().split(/\s+/);
+  if (sum.length !== 2 || !/^[a-f0-9]{64}$/.test(sum[0]) || sum[1] !== name) throw new Error('Invalid release checksum');
+  return { version, url, download, sha256: sum[0] };
 }
 
-function downloadTo(url, destination, onProgress) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const stream = createWriteStream(destination);
-    const request = (target, redirects) => {
-      const address = new URL(target);
-      if (address.protocol !== 'https:' || address.username || address.password || address.port ||
-          !['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(address.hostname)) {
-        stream.destroy();
-        return rejectPromise(new Error('Invalid download host'));
-      }
-      const req = https.get(address, { headers: { 'User-Agent': 'T3-Code-Local-Updater' } }, (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          if (redirects >= 5) return rejectPromise(new Error('Too many redirects'));
-          return request(new URL(res.headers.location, target), redirects + 1);
-        }
-        if (res.statusCode !== 200) {
-          res.resume();
-          return rejectPromise(new Error(`Download failed: HTTP ${res.statusCode}`));
-        }
-        const total = Number(res.headers['content-length']) || 0;
-        let received = 0;
-        res.on('data', (chunk) => {
-          received += chunk.length;
-          if (onProgress && total) onProgress(received, total);
-        });
-        res.on('error', rejectPromise);
-        res.pipe(stream);
-      });
-      req.on('error', rejectPromise);
-      req.setTimeout(60_000, () => req.destroy(new Error('Download timeout')));
-    };
-    stream.on('finish', resolvePromise);
-    stream.on('error', rejectPromise);
-    request(url, 0);
-  });
+async function fetchAsset(url, fetch, signal) {
+  let address = new URL(url);
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    if (address.protocol !== 'https:' || address.username || address.password || address.port ||
+        !['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(address.hostname)) {
+      throw new Error('Invalid download host');
+    }
+    const response = await fetch(address.href, { redirect: 'manual', signal });
+    const location = response.headers.get('location');
+    if (response.status >= 300 && response.status < 400 && location) {
+      await response.body?.cancel();
+      address = new URL(location, address);
+      continue;
+    }
+    if (response.status !== 200 || !response.body) {
+      await response.body?.cancel();
+      throw new Error(`Download failed: HTTP ${response.status}`);
+    }
+    return response;
+  }
+  throw new Error('Too many redirects');
+}
+
+async function downloadTo(url, destination, fetch) {
+  const signal = AbortSignal.timeout(15 * 60_000);
+  const response = await fetchAsset(url, fetch, signal);
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(destination, { flags: 'wx', mode: 0o600 }), { signal });
 }
 
 function appRoot(execPath = process.execPath) {
@@ -145,41 +158,67 @@ async function installAndRelaunch(newApp, root, { app, dialog }, version) {
   return true;
 }
 
+// Electron's fetch rejects manual redirects; net.request exposes them without following.
+function electronFetch(net, url, options) {
+  if (options.redirect !== 'manual') return net.fetch(url, options);
+  return new Promise((resolve, reject) => {
+    options.signal.throwIfAborted();
+    const request = net.request({ url, redirect:'manual', credentials:'omit' });
+    const abort = () => { reject(options.signal.reason); request.abort(); };
+    options.signal.addEventListener('abort', abort, {once:true});
+    request.on('error', reject);
+    request.once('redirect', (status, _method, location) => {
+      resolve(new Response(null, {status, headers:{location}}));
+      request.abort();
+    });
+    request.once('response', response => {
+      response.on('error', reject);
+      resolve({status:response.statusCode, headers:new Headers(response.headers), body:Readable.toWeb(response),
+        text:async () => { const chunks=[]; for await (const chunk of response) chunks.push(chunk); return Buffer.concat(chunks).toString('utf8'); }});
+    });
+    request.end();
+  });
+}
+
 function start(current, { app, dialog, net }) {
-  if (process.env.T3CODE_DISABLE_AUTO_UPDATE === '1') return;
-  app.whenReady().then(() => {
-    let busy = false;
-    const check = async () => {
-      if (busy) return;
-      busy = true;
+  let pending;
+  const fetch = (url, options) => electronFetch(net, url, options);
+  const ok = message => ({checked:true,message});
+  const fail = message => ({checked:false,message});
+  const execute = async manual => {
+    if (process.env.T3CODE_DISABLE_AUTO_UPDATE === '1') return fail('App updates are disabled.');
+    try {
+      const release = await checkRelease(current, fetch);
+      if (!release) return ok(`Version ${current} is up to date.`);
+      const marker = join(app.getPath('userData'), 'osmawx-last-offered-release');
+      if (!manual && release.version === await readFile(marker, 'utf8').catch(() => undefined)) return ok(null);
+      const dir = await mkdtemp(join(tmpdir(), 't3-code-local-'));
       try {
-        const release = await checkRelease(current, net.fetch);
-        if (!release) return;
-        const marker = join(app.getPath('userData'), 'osmawx-last-offered-release');
-        if (release.version === await readFile(marker, 'utf8').catch(() => undefined)) return;
-        const dir = await mkdtemp(join(tmpdir(), 't3-code-local-'));
-        try {
-          const image = join(dir, `${release.version}.dmg`);
-          await downloadTo(release.download, image);
-          if (await imageDigest(image) !== release.sha256) throw new Error('Update checksum mismatch');
-          const newApp = await extractAppFromDmg(image, dir);
-          const root = appRoot();
-          const installed = await installAndRelaunch(newApp, root, { app, dialog }, release.version);
-          if (installed) await writeFile(marker, release.version).catch(() => {});
-          else await writeFile(marker, release.version).catch(() => {});
-        } finally {
-          await rm(dir, { recursive: true, force: true }).catch(() => {});
-        }
-      } catch (error) {
-        console.error('T3 Osmaw update check failed:', error);
+        const image = join(dir, `${release.version}.dmg`);
+        await downloadTo(release.download, image, fetch);
+        if (await imageDigest(image) !== release.sha256) throw new Error('Update checksum mismatch');
+        const newApp = await extractAppFromDmg(image, dir);
+        const installed = await installAndRelaunch(newApp, appRoot(), { app, dialog }, release.version);
+        await writeFile(marker, release.version).catch(() => {});
+        return ok(installed ? 'Restarting to install the update…' : `Version ${release.version} is available. Check again to install it.`);
       } finally {
-        busy = false;
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
       }
-    };
-    const run = () => check().catch(() => {});
-    setTimeout(run, 30_000).unref();
-    setInterval(run, 6 * 60 * 60 * 1000).unref();
+    } catch (error) {
+      console.error('T3 Osmaw update check failed:', error);
+      return fail('Could not check or install the update. Try again or download the release from GitHub.');
+    }
+  };
+  const check = (manual = false) => {
+    if (pending && manual) return pending;
+    if (!pending) pending = execute(manual).finally(() => { pending = undefined; });
+    return pending;
+  };
+  if (process.env.T3CODE_DISABLE_AUTO_UPDATE !== '1') app.whenReady().then(() => {
+    setTimeout(() => void check(), 30_000).unref();
+    setInterval(() => void check(), 6 * 60 * 60 * 1000).unref();
   }).catch(() => {});
+  return {version:current,check};
 }
 
 module.exports = { availableRelease, checkRelease, downloadTo, appRoot, validateBundle, imageDigest, start };
