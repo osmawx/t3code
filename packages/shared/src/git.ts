@@ -10,7 +10,7 @@ import {
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
-import { foldLatinDiacritics } from "./path.ts";
+import { foldLatinDiacritics, stripTrailingPathSeparators } from "./path.ts";
 
 export const WORKTREE_BRANCH_PREFIX = "t3";
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
@@ -153,7 +153,7 @@ export function canonicalRepositoryPath(path: string): string {
 const GIT_REMOTE_HELPER = /^\s*([a-z][a-z0-9+.-]*)::([\s\S]*)$/i;
 
 function lowerCaseRemote(value: string, dropSuffix = stripGitSuffix): string {
-  return dropSuffix(value.trim().replace(/\/+$/g, "")).toLowerCase();
+  return dropSuffix(stripTrailingPathSeparators(value.trim())).toLowerCase();
 }
 
 /**
@@ -174,12 +174,12 @@ export function parseGitRemoteRepository(
     try {
       // Apply suffix policy to the path: `.git` may sit before a query or fragment.
       const url = new URL(value.trim().toLowerCase());
-      const path = canonicalRepositoryPath(url.pathname.replace(/\/+$/, ""));
+      const path = canonicalRepositoryPath(stripTrailingPathSeparators(url.pathname));
       const repositorySegments = path.split("/").filter((segment) => segment.length > 0);
       if (url.hostname && repositorySegments.length > 1) {
         return {
           host: url.hostname,
-          path: dropSuffix(repositorySegments.join("/")).replace(/\/+$/, ""),
+          path: stripTrailingPathSeparators(dropSuffix(repositorySegments.join("/"))),
         };
       }
     } catch {

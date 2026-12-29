@@ -241,6 +241,16 @@ export class QrCode {
   }
 
   private setFunctionModule(x: int, y: int, isDark: boolean): void {
+    if (
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      x < 0 ||
+      y < 0 ||
+      x >= this.size ||
+      y >= this.size
+    ) {
+      throw new RangeError("QR matrix coordinates out of bounds");
+    }
     this.modules[y]![x] = isDark;
     this.isFunction[y]![x] = true;
   }

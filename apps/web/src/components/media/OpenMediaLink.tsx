@@ -16,10 +16,11 @@ export function OpenMediaLink(props: {
     resolveExternalWebLinkHost(props.originalUrl) !== null ? props.originalUrl : undefined;
   const source = originalUrl ?? props.src;
   if (!source) return null;
-  const url = resolveProtocolRelativeMediaUrl(source);
+  let url: URL;
   let isBlob = false;
   try {
-    const protocol = new URL(url).protocol;
+    url = new URL(resolveProtocolRelativeMediaUrl(source));
+    const protocol = url.protocol;
     if (protocol !== "http:" && protocol !== "https:" && protocol !== "blob:") return null;
     isBlob = protocol === "blob:";
   } catch {
@@ -32,7 +33,7 @@ export function OpenMediaLink(props: {
       className={props.className}
       render={
         <a
-          href={url}
+          href={url.href}
           target={isBlob ? undefined : "_blank"}
           download={isBlob ? props.fileName || true : undefined}
           rel="noopener noreferrer"

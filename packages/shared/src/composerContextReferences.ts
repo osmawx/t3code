@@ -414,7 +414,9 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       ];
       if (record.text.trim()) lines.push("comment:", indent(record.text.trim()));
       if (record.diff.trim()) {
-        lines.push(`${record.fenceLanguage ?? "diff"}:`, indent(record.diff.replace(/\n+$/, "")));
+        let end = record.diff.length;
+        while (end > 0 && record.diff[end - 1] === "\n") end--;
+        lines.push(`${record.fenceLanguage ?? "diff"}:`, indent(record.diff.slice(0, end)));
       }
       return lines.join("\n");
     }

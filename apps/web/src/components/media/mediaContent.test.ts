@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { readMediaPng } from "./mediaContent";
+import { readMediaPng, validateVideoSource } from "./mediaContent";
 
 const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -33,4 +33,15 @@ it("reads media the renderer cannot fetch through the desktop main process", asy
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("accepts only valid video sources without changing renderer-local asset paths", () => {
+  expect(validateVideoSource("/asset/video.mp4")).toBe("/asset/video.mp4");
+  expect(validateVideoSource("//example.com/file.mp4")).toBe("https://example.com/file.mp4");
+  expect(validateVideoSource("blob:https://example.com/video")).toBe(
+    "blob:https://example.com/video",
+  );
+  expect(validateVideoSource("data:video/mp4;base64,AA==")).not.toBeNull();
+  expect(validateVideoSource("data:text/html,not-video")).toBeNull();
+  expect(validateVideoSource("file:///home/user/file.mp4")).toBeNull();
 });

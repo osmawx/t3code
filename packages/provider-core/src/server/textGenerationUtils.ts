@@ -27,7 +27,9 @@ export function limitSection(value: string, maxChars: number): string {
 
 export function sanitizeCommitSubject(raw: string): string {
   const singleLine = raw.trim().split(/\r?\n/g)[0]?.trim() ?? "";
-  const withoutTrailingPeriod = singleLine.replace(/[.]+$/g, "").trim();
+  let end = singleLine.length;
+  while (end > 0 && singleLine[end - 1] === ".") end--;
+  const withoutTrailingPeriod = singleLine.slice(0, end).trimEnd();
   if (withoutTrailingPeriod.length === 0) {
     return "Update project files";
   }

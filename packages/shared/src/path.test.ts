@@ -4,6 +4,7 @@ import {
   newProjectFolderName,
   resolvePastedPath,
   resolveWorkspaceFilePath,
+  stripTrailingPathSeparators,
 } from "./path.ts";
 
 describe("path helpers", () => {
@@ -74,5 +75,14 @@ describe("workspaceRelativeFilePath", () => {
     ["\\\\SERVER\\Share\\Repo\\src\\main.ts", "\\\\server\\share\\repo", "src/main.ts"],
   ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
     expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
+  });
+});
+
+describe("stripTrailingPathSeparators", () => {
+  it("strips only the trailing run, respecting Windows separators", () => {
+    expect(stripTrailingPathSeparators("/one//two////")).toBe("/one//two");
+    expect(stripTrailingPathSeparators("/one/\\/")).toBe("/one/\\");
+    expect(stripTrailingPathSeparators("C:/one/\\/", true)).toBe("C:/one");
+    expect(stripTrailingPathSeparators("/".repeat(20_000) + "file")).toHaveLength(20_004);
   });
 });
