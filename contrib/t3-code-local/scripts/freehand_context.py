@@ -469,6 +469,8 @@ class ContextConversation(acp.Conversation):
             with agent._session_lock():
                 agent.sync()
                 agent.load_transcript_if_edited(when='between turns')
+                if select_api_route(agent, self.api_routes):
+                    session._atomic_write_json(self.ctl.dir / 'config.json', agent.cfg)
                 # Force a single summary without enabling automatic compaction on future requests.
                 original = agent.cfg
                 options = {**(original.get('compaction') or {}), 'enabled': True}
@@ -480,6 +482,8 @@ class ContextConversation(acp.Conversation):
                     agent.cfg = original
         except Cancelled:
             self.cancelled = True
+        except AutoRouteError as exc:
+            error = str(exc)
         except SessionBusy:
             error = 'This Freehand session is busy in another process.'
         except Exception:

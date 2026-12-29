@@ -210,6 +210,14 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(self.updates[-2]['status'], 'completed')
         self.assertEqual(self.updates[-1]['used'], 12000)
 
+    def test_manual_compaction_selects_api_before_summary(self):
+        with patch('freehand_context.select_api_route', return_value=False) as route:
+            def summarize(*, force):
+                route.assert_called_once_with(self.agent, self.conv.api_routes)
+                return True
+            self.agent.compact_context.side_effect = summarize
+            self.assertEqual(self.compact()['result']['stopReason'], 'end_turn')
+
     def test_unsuccessful_compaction(self):
         self.agent.compact_context.return_value = False
         self.assertIn('error', self.compact())

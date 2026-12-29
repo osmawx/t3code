@@ -65,7 +65,7 @@ class AutoRouteTests(unittest.TestCase):
         self.cfg.update(api_base='https://other.example/v1', connection_id='renamed')
         with patch.object(bridge.providers, 'api_key', return_value='fixture'), patch.object(
                 bridge, 'probe_route', return_value=True) as probe:
-            with patch.dict(os.environ, T3_FREEHAND_AUTO_API='0'):
+            with patch.dict(os.environ, T3_AUTO_API='0', T3_FREEHAND_AUTO_API='0'):
                 bridge.select_api_route(self.agent, {})
             probe.assert_not_called()
             routes = {}

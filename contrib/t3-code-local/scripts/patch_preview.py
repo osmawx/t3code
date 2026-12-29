@@ -123,9 +123,12 @@ function freehandMaintenance(settings, tool=freehandUpdateTool(settings)) {
             'Io(e.sessionId,e.update.suggestions,e.update._meta)')
     replace(ACP_SESSION, 'yield*followPrompt(S,e=>me===void 0?sendPromptWhenIdle(S,()=>$.prompt({prompt:d.prompt},pe),e)',
             """const userText=w.freehandSuggestions?e.message.text.trim():``;
+const freehandCompact=w.freehandSuggestions&&isCompactionMessage(e.message);
 const predictionMeta=userText&&!userText.startsWith(`/`)&&gn(e)&&(yield*_t)
   ? {t3SuggestionRun:e.runId,t3SuggestionUser:userText.slice(0,4000)}:undefined;
-yield*followPrompt(S,e=>me===void 0?sendPromptWhenIdle(S,()=>$.prompt({prompt:d.prompt,...predictionMeta?{_meta:predictionMeta}:{}},pe),e)""")
+yield*followPrompt(S,e=>me===void 0?sendPromptWhenIdle(S,()=>$.prompt({prompt:freehandCompact?[{type:`text`,text:`/compact`}]:d.prompt,...predictionMeta?{_meta:predictionMeta}:{}},pe),e)""")
+    replace(ACP_SESSION, 'promptParts:d,appContext:O,compactSession:me',
+            'promptParts:d,appContext:freehandCompact?undefined:O,compactSession:me')
     replace(ACP_PROBE, 'function normalizeAcpRegistryCommands(e){', 'function normalizeAcpRegistryCommands(e,settings){')
     replace(ACP_PROBE, 'handleSessionUpdate(e=>{let t=e.update;if(t.sessionUpdate===`available_commands_update`)'
             'return R(b,normalizeAcpRegistryCommands(t.availableCommands))',
@@ -176,8 +179,8 @@ function t3ContextFields(update) {
     replace(CHAT, 'let _v;n[724]!==hv||n[725]!==gv?(_v=(0,$.jsxs)(`div`,{className:`relative z-10`,'
             'children:[hv,gv]}),n[724]=hv,n[725]=gv,n[726]=_v):_v=n[726];',
             '''const t3ContextBar=gv&&(il||ag||Rh)?(0,$.jsx)(T3PreviewContextBar,{
-  usage:il,fresh:Rh,compacting:Qc,compact:!rl&&!Vc&&!Qc&&!Re.isSaving?Z_:undefined,
-  clear:ag&&!Jh&&!Re.isSaving?mg:undefined,undo:()=>CT(T)
+  usage:il,fresh:Rh,compacting:Qc,compact:!Jh&&!Vc&&!Qc&&!Re.isSaving?Z_:undefined,
+  clear:ag&&!Re.isSaving?mg:undefined,undo:()=>CT(T)
 }):null;
 let _v=(0,$.jsxs)(`div`,{className:`relative z-10`,children:[hv,t3ContextBar,gv]});''')
     files[CHAT] += '\n' + Path(__file__).with_name('chat-context.mjs').read_text() + '''

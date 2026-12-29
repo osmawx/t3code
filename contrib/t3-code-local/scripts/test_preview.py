@@ -33,7 +33,7 @@ class PreviewTest(unittest.TestCase):
         self.assertIn('ve(t,e.settings)', files[ACP_DRIVER])
         self.assertIn('freehandContextLaunch(a, e.commandArgs)', files[ACP_CATALOG])
         self.assertIn("freehandInstance(e)?.usageAccess === 'allowed'", files['server.mjs'])
-        self.assertIn('.t3-local-preview', files['main.cjs'])
+        self.assertRegex(files['main.cjs'], r'displayName: "T3 (?:Code Local Preview|Osmaw)"')
 
         launcher = files[ACP_CATALOG]
         self.assertIn('n=t3AutoApiDefaults(n??m);', launcher)
@@ -79,8 +79,8 @@ import assert from 'node:assert/strict';
 const $ = {{jsx:(_type,props)=>props}}, T3PreviewContextBar = null;
 const clicks = [];
 const Z_ = () => clicks.push('compact'), mg = () => clicks.push('clear'), CT = key => clicks.push(key);
-function render({{il={{}}, Rh=false, ag=true, Jh=false, rl=false, Vc=false}}={{}}) {{
-  const gv=true, Qc=false, Re={{isSaving:false}}, T='thread';
+function render({{il={{}}, Rh=false, ag=true, Jh=false, rl=false, Vc=false, saving=false}}={{}}) {{
+  const gv=true, Qc=false, Re={{isSaving:saving}}, T='thread';
   {bar}
   return t3ContextBar;
 }}
@@ -92,17 +92,21 @@ assert.equal(queued.fresh,true);
 queued.undo();
 assert.deepEqual(clicks,['compact','clear','thread']);
 assert.equal(render({{ag:false}}).clear,undefined);
-assert.equal(render({{Jh:true}}).clear,undefined);
-assert.equal(render({{rl:true}}).compact,undefined);
+assert.equal(render({{Jh:true}}).clear,mg);
+assert.equal(render({{saving:true}}).clear,undefined);
+assert.equal(render({{Jh:true}}).compact,undefined);
 ''', text=True, check=True)
 
         runtime = files[ACP_SESSION]
         publish = runtime[runtime.index('Io=O(function*'):runtime.index(',Lo=O(function*')]
         prepare = runtime[runtime.index('const userText=w.freehandSuggestions'):runtime.index('yield*followPrompt(S')]
+        self.assertIn('prompt:freehandCompact?[{type:`text`,text:`/compact`}]:d.prompt', runtime)
+        self.assertIn('appContext:freehandCompact?undefined:O', runtime)
         skills = files[ACP_PROBE].split('function isFreehandLauncher', 1)[1]
         subprocess.run(['node', '--input-type=module'], input=f'''
 import assert from 'node:assert/strict';
 const w = {{freehandSuggestions:true}}, At=true, gn=()=>true, O=x=>x, L='acpRegistry';
+const isCompactionMessage=message=>message.text==='/compact';
 const input={{runId:'current', threadId:'thread', message:{{text:'Test the patch'}}}};
 const Ft=null, K=function*(){{return {{nativeThreadId:'session',input}}}};
 const hn=(_input,text)=>text;
@@ -116,8 +120,10 @@ Io('wrong',suggest,{{t3RunId:'current'}}).next();
 assert.equal(last,undefined);
 Io('session',suggest,{{t3RunId:'current'}}).next();
 assert.equal(last.text,'Add a test');
-function* prepare(e){{{prepare.replace('yield*_t','yield*config()')}return predictionMeta;}}
-assert.equal(prepare(input).next().value.t3SuggestionRun,'current');
+function* prepare(e){{{prepare.replace('yield*_t','yield*config()')}return {{predictionMeta,freehandCompact}};}}
+assert.equal(prepare(input).next().value.predictionMeta.t3SuggestionRun,'current');
+assert.deepEqual(prepare({{...input,message:{{text:'/compact'}}}}).next().value,
+  {{predictionMeta:undefined,freehandCompact:true}});
 function isFreehandLauncher{skills}
 const command={{_meta:{{freehandSkillPath:'/home/docs/SKILL.md'}}}};
 assert.equal(freehandSkillPath({{source:'local',commandPath:'/x/freehand-nessy'}},command),'/home/docs/SKILL.md');
